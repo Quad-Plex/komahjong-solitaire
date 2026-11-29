@@ -26,6 +26,8 @@ expect(type(meta) == "table", "_meta.lua returns a table")
 expect(meta.name == "mahjong", "_meta.lua name == 'mahjong' (got " .. tostring(meta.name) .. ")")
 expect(type(meta.fullname) == "string" and #meta.fullname > 0, "_meta.lua fullname is a non-empty string")
 expect(type(meta.description) == "string" and #meta.description > 0, "_meta.lua description is a non-empty string")
+expect(type(meta.version) == "string" and meta.version:match("^%d+%.%d+$") ~= nil,
+    "_meta.lua version is a major.minor string (got " .. tostring(meta.version) .. ")")
 
 -- ---- main.lua class ------------------------------------------------------
 

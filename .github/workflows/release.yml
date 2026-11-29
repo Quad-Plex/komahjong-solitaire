@@ -37,10 +37,20 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check out triggering commit
+      - name: Check out main
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: main
+
+      - name: Verify main is the triggering commit
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo "main advanced past ${SOURCE_SHA}; the newer queued run will publish." >&2
+            exit 1
+          fi
 
       - name: Calculate release version
         id: version
@@ -79,32 +89,126 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
+      # AppStore and Storefront compare _meta.lua's version with the release
+      # tag. Keep the packaged copy and the default branch in sync so update
+      # checks do not fall back to file timestamps. Pushes made with
+      # GITHUB_TOKEN do not trigger workflows, so this cannot create a loop.
+      - name: Stamp plugin version
+        id: stamp
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release version: ${VERSION}" >&2
+            exit 1
+          fi
+
+          python3 - "$VERSION" <<'PY'
+          import re
+          import sys
+
+          path = "mahjong.koplugin/_meta.lua"
+          version = sys.argv[1]
+          with open(path, encoding="utf-8") as handle:
+              text = handle.read()
+
+          current = re.search(r'(?m)^[ \t]*version[ \t]*=[ \t]*"(\d+\.\d+)",[ \t]*$', text)
+          if not current:
+              raise SystemExit("Could not read the current version from _meta.lua")
+          current_version = tuple(int(part) for part in current.group(1).split("."))
+          target_version = tuple(int(part) for part in version.split("."))
+          if current_version > target_version:
+              raise SystemExit(
+                  f"_meta.lua is at {current.group(1)}, "
+                  f"newer than the computed release {version}"
+              )
+
+          text, replacements = re.subn(
+              r'(?m)^([ \t]*version[ \t]*=[ \t]*")\d+\.\d+(",[ \t]*$)',
+              lambda match: match.group(1) + version + match.group(2),
+              text,
+              count=1,
+          )
+          if replacements != 1:
+              raise SystemExit("Could not find the version field in _meta.lua")
+          with open(path, "w", encoding="utf-8") as handle:
+              handle.write(text)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet -- mahjong.koplugin/_meta.lua; then
+            echo "Version already at ${VERSION}; no commit needed."
+            echo "target_sha=${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git add mahjong.koplugin/_meta.lua
+          git commit -m "chore: set plugin version to ${VERSION}"
+
+          # If main advanced, the push is rejected. Fail instead of rebasing:
+          # the newer queued release run will publish its own tested commit.
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "target_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Version commit push attempt ${attempt} failed; retrying."
+            sleep 2
+          done
+
+          echo "Could not push the version commit after 3 attempts." >&2
+          exit 1
+
       - name: Package plugin
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           test -f mahjong.koplugin/_meta.lua
-          zip -r "mahjong.koplugin-v${{ steps.version.outputs.version }}.zip" mahjong.koplugin
+          ZIP_FILE="mahjong.koplugin-v${VERSION}.zip"
+          zip -r "$ZIP_FILE" mahjong.koplugin
+          python3 - "$ZIP_FILE" "$VERSION" <<'PY'
+          import re
+          import sys
+          import zipfile
+
+          zip_file, version = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(zip_file) as archive:
+              meta = archive.read("mahjong.koplugin/_meta.lua").decode("utf-8")
+              names = archive.namelist()
+          match = re.search(r'(?m)^[ \t]*version[ \t]*=[ \t]*"([^"]+)",[ \t]*$', meta)
+          if not match or match.group(1) != version:
+              raise SystemExit("Packaged _meta.lua does not carry the release version")
+          if "mahjong.koplugin/LICENSE" not in names:
+              raise SystemExit("Packaged zip is missing mahjong.koplugin/LICENSE")
+          PY
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          COMMIT_SHA: ${{ github.sha }}
+          SOURCE_SHA: ${{ github.sha }}
+          TARGET_SHA: ${{ steps.stamp.outputs.target_sha }}
           ZIP_FILE: mahjong.koplugin-v${{ steps.version.outputs.version }}.zip
         run: |
           {
-            printf 'Automated release for commit %s.\n\n' "$COMMIT_SHA"
-            git log -1 --format='%B' "$COMMIT_SHA"
+            printf 'Automated release for commit %s.\n\n' "$SOURCE_SHA"
+            git log -1 --format='%B' "$SOURCE_SHA"
             printf '\n\n## Installation\n\n'
             printf '1. Download the `%s` asset from this release.\n' "$ZIP_FILE"
             printf '%s\n' '2. Extract the ZIP file directly into KOReader'\''s `plugins/` directory. The archive already contains the complete `mahjong.koplugin/` folder, so it should create `plugins/mahjong.koplugin/`.'
             printf '3. Do not copy only the Lua files; keep the entire plugin folder and its `icons/` directory intact.\n'
             printf '4. Fully restart KOReader, because plugins are loaded during startup.\n'
             printf '5. Open **Tools -> Mahjong Solitaire** from the KOReader menu.\n'
+            printf '6. Or install it from **Tools -> App Store** or **Tools -> Storefront** by searching for "Mahjong".\n'
           } > release-notes.md
 
           gh release create "$RELEASE_TAG" "$ZIP_FILE" \
-            --target "$COMMIT_SHA" \
+            --target "$TARGET_SHA" \
             --title "KoMahjong Solitaire v${RELEASE_VERSION}" \
             --notes-file release-notes.md

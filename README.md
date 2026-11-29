@@ -39,7 +39,29 @@ This is a KOReader plugin, not a Kindle-native application. It does not run from
 Kindle home screen and it does not require Amazon's Kindle UI to be modified beyond installing
 KOReader and its plugins.
 
+## Compatibility
+
+- Designed with jailbroken Kindles, including the Kindle Touch, in mind; the board and
+  dialogs also adapt to larger KOReader screens.
+- Runs on KOReader-supported e-ink devices. It uses only KOReader's Lua UI APIs and does not
+  require device-specific binaries, shell commands, or network services.
+- The headless regression suite covers phone, Kindle, PW12, and short-landscape canvas sizes.
+  Visual checks are still performed on real e-ink hardware.
+
 ## Quick Install
+
+### Install from a store (recommended)
+
+The community plugin stores discover Mahjong Solitaire through GitHub's
+`koreader-plugin` topic:
+
+- **App Store** ([omer-faruq/appstore.koplugin](https://github.com/omer-faruq/appstore.koplugin)):
+  open **Tools -> App Store**, search for "Mahjong", and install.
+- **Storefront** ([ultimatejimmy/storefront.koplugin](https://github.com/ultimatejimmy/storefront.koplugin)):
+  open **Tools -> Storefront**, search for "Mahjong", and install.
+
+Restart KOReader after installing. If a store has an older cache, use its refresh action
+before searching.
 
 ### Install a release
 
@@ -237,4 +259,4 @@ Repository documentation for plugin architecture and KOReader-specific constrain
 
 ## License
 
-GNU General Public License v3.0 or later.
+GNU General Public License v3.0 or later. See [LICENSE](LICENSE).

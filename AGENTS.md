@@ -33,10 +33,12 @@ return {
     name        = "pluginname",           -- lowercase, no spaces; matches dir name
     fullname    = _("Display Name"),
     description = _([[One-line description.]]),
+    version     = "1.0",                  -- keep in sync with the release tag
 }
 ```
 
-`fullname`/`description` should be wrapped in `_()` for translation.
+`fullname`/`description` should be wrapped in `_()` for translation. Keep `version` in
+`_meta.lua`: AppStore and Storefront compare it with the release tag to detect updates.
 
 ### `main.lua`
 
