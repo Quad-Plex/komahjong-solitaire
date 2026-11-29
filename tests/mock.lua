@@ -300,11 +300,21 @@ function M.newContext()
             end,
         },
         ["ui/font"] = {
+            -- Faithful to KOReader's Font:getFace: it applies the screen's
+            -- scaleBySize() to the requested (raw) size itself. `orig_size` is
+            -- the raw request, `size` the scaled face size. Tests assert on
+            -- orig_size for typographic intent, so a call site that pre-scales
+            -- its font sizes (the double-scaling bug) fails here.
             getFace = function(_, name, size)
+                local scaled = ctx.screen.scaleBySize(nil, size or 0)
                 return {
                     name = name,
-                    size = size,
-                    ftsize = { getHeightAndAscender = function() return 20, 15 end },
+                    orig_font = name,
+                    size = scaled,
+                    orig_size = size,
+                    ftsize = { getHeightAndAscender = function()
+                        return math.max(1, math.floor(scaled * 1.2)), 15
+                    end },
                 }
             end,
         },

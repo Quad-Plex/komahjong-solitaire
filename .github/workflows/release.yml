@@ -8,8 +8,32 @@ on:
 permissions:
   contents: write
 
+# One release at a time per branch: two pushes in quick succession would
+# otherwise compute the same next version and race for the same tag.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out triggering commit
+        uses: actions/checkout@v4
+
+      - name: Install Lua 5.1 and luacheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+          command -v lua >/dev/null 2>&1 || sudo ln -s /usr/bin/lua5.1 /usr/bin/lua
+          command -v luac >/dev/null 2>&1 || sudo ln -s /usr/bin/luac5.1 /usr/bin/luac
+          sudo luarocks install luacheck
+
+      - name: Run the test suite
+        run: ./tests/run.sh
+
   release:
+    needs: test
     runs-on: ubuntu-latest
 
     steps:

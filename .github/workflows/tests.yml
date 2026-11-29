@@ -1,0 +1,39 @@
+name: Tests
+
+on:
+  # Branches are covered by their pull_request run; testing main on push avoids
+  # running the same commit twice for same-repo PRs.
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+# A PR branch usually gets both a push and a pull_request event: run one at a
+# time per ref and let the newest commit win.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Lua 5.1 and luacheck
+        # The suite targets Lua 5.1 (KOReader's LuaJIT dialect). The lua5.1
+        # package does not always provide a `lua` command, so link it in when
+        # it is missing.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+          command -v lua >/dev/null 2>&1 || sudo ln -s /usr/bin/lua5.1 /usr/bin/lua
+          command -v luac >/dev/null 2>&1 || sudo ln -s /usr/bin/luac5.1 /usr/bin/luac
+          sudo luarocks install luacheck
+
+      - name: Run the test suite
+        run: ./tests/run.sh

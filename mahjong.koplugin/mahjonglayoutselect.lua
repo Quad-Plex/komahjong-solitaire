@@ -92,6 +92,10 @@ local function pickerLayoutIds()
     return ids
 end
 
+-- Card names go through MahjongUI.layoutLabel so a third-party layout
+-- registered without a translation shows its registered name rather than
+-- "layout.<id>".
+
 local LayoutSelect = InputContainer:extend{
     name = "mahjonglayoutselect",
     full_width = Screen:getWidth(),
@@ -239,8 +243,11 @@ local function layoutBadge(wins, thumb_w, thumb_h)
     local icon_size = chipSize(16, extent, icon_fraction)
     local gap = chipSize(4, extent, 0.02)
     local text = tostring(wins or 0)
-    local preferred = chipSize(14, extent, 0.08)
-    local minimum = math.max(1, math.min(preferred, math.floor(extent * 0.04)))
+    -- The chip geometry is scaled pixels; the face is a raw size so KOReader
+    -- scales it exactly once (rendered size matches the intended chip target).
+    local preferred = math.max(1, MahjongUI.scaledToRaw(chipSize(14, extent, 0.08)))
+    local minimum = math.max(1, math.min(preferred,
+        MahjongUI.scaledToRaw(math.floor(extent * 0.04))))
     local text_max_w = isAndroidDevice() and math.max(1, math.floor(thumb_w * 0.18)) or nil
     local count_face = MahjongUI.fitTextFace(text, "smallinfofont", preferred,
         minimum, text_max_w, icon_size)
@@ -296,8 +303,9 @@ local function layoutScoreChip(score, thumb_w, thumb_h)
     local icon_size = chipSize(16, extent, icon_fraction)
     local gap = chipSize(4, extent, 0.02)
     local text_value = tostring(score)
-    local preferred = chipSize(14, extent, 0.08)
-    local minimum = math.max(1, math.min(preferred, math.floor(extent * 0.04)))
+    local preferred = math.max(1, MahjongUI.scaledToRaw(chipSize(14, extent, 0.08)))
+    local minimum = math.max(1, math.min(preferred,
+        MahjongUI.scaledToRaw(math.floor(extent * 0.04))))
     local text_max_w = isAndroidDevice() and math.max(1, math.floor(thumb_w * 0.24)) or nil
     local text_face = MahjongUI.fitTextFace(text_value, "smallinfofont", preferred,
         minimum, text_max_w, icon_size)
@@ -350,8 +358,9 @@ end
 local function layoutTimeChip(time_str, thumb_w, thumb_h)
     local extent = math.max(1, math.min(thumb_w, thumb_h))
     local pad = chipSize(3, extent, 0.02)
-    local preferred = chipSize(14, extent, 0.08)
-    local minimum = math.max(1, math.min(preferred, math.floor(extent * 0.04)))
+    local preferred = math.max(1, MahjongUI.scaledToRaw(chipSize(14, extent, 0.08)))
+    local minimum = math.max(1, math.min(preferred,
+        MahjongUI.scaledToRaw(math.floor(extent * 0.04))))
     local text_max_w = isAndroidDevice() and math.max(1, math.floor(thumb_w * 0.28)) or nil
     local text_face = MahjongUI.fitTextFace(time_str, "smallinfofont", preferred,
         minimum, text_max_w, math.max(1, math.floor(extent * 0.12)))
@@ -423,8 +432,8 @@ function LayoutSelect:init()
         self.full_width - 2 * edge_pad - 2 * left_btns))
     local title_max_h = math.max(1, control_size - 2 * title_gap)
     local title_face = MahjongUI.fitTextFace(
-        t("picker.title"), "tfont", Screen:scaleBySize(compact and 18 or 22),
-        Screen:scaleBySize(10), title_max_w, title_max_h)
+        t("picker.title"), "tfont", compact and 18 or 22,
+        10, title_max_w, title_max_h)
     local title_widget = TextWidget:new{
         text = t("picker.title"),
         padding = 0,
@@ -449,10 +458,10 @@ function LayoutSelect:init()
     self._help_btn = ButtonWidget:new{
         text = "?",
         text_font_face = "tfont",
-        -- Keep the Kindle glyph proportion, but stop a high-DPI font from
-        -- filling the entire help button on Android devices.
-        text_font_size = math.max(8, math.floor(close_size
-            * (isAndroidDevice() and 0.30 or 0.45))),
+        -- Keep the Kindle glyph proportion; the Button takes a raw size, so
+        -- convert the physical target back out before passing it.
+        text_font_size = math.max(8, MahjongUI.scaledToRaw(math.floor(close_size
+            * (isAndroidDevice() and 0.30 or 0.45)))),
         width = close_size,
         height = close_size,
         bordersize = Screen:scaleBySize(1),
@@ -588,18 +597,10 @@ function LayoutSelect:init()
                     }
                     thumb_children[#thumb_children + 1] = tchip
                 end
-                local name_text = t("layout." .. id)
+                local name_text = MahjongUI.layoutLabel(id)
                 local name_max_w = math.max(1, card_w - 2 * thumb_pad)
-                local name_preferred, name_minimum
-                if isAndroidDevice() then
-                    name_preferred = math.max(1, math.min(Screen:scaleBySize(16),
-                        math.floor(card_w * 0.06)))
-                    name_minimum = math.max(1, math.min(name_preferred,
-                        Screen:scaleBySize(10), math.floor(card_w * 0.035)))
-                else
-                    name_preferred = Screen:scaleBySize(16)
-                    name_minimum = Screen:scaleBySize(10)
-                end
+                -- Raw font size; the caption slot (name_h) bounds it.
+                local name_preferred, name_minimum = 16, 10
                 local name_face = MahjongUI.fitTextFace(
                     name_text, "smallinfofont", name_preferred,
                     name_minimum, name_max_w, name_h)
@@ -692,7 +693,7 @@ function LayoutSelect:init()
     local indicator = TextWidget:new{
         text = string.format("%d/%d", self.page, self.page_count), padding = 0,
         face = MahjongUI.fitTextFace(string.format("%d/%d", self.page, self.page_count),
-            "smallinfofont", Screen:scaleBySize(15), Screen:scaleBySize(9),
+            "smallinfofont", 15, 9,
             math.max(1, footer_h * 2), footer_h),
         fgcolor = Blitbuffer.COLOR_BLACK,
     }

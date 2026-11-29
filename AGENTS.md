@@ -442,13 +442,21 @@ face from text, width, and height constraints. `tests/widget/responsive.lua` is 
 regression suite for screen-size and floating-panel checks, including long-text win-summary cards
 with oversized record markers on the PW12-sized canvas.
 
-## Mahjong plugin — current state and key contracts (US-01..US-50 and US-52..US-53 shipped)
+**Font sizes are raw; geometry is scaled.** KOReader's `Font:getFace(name, size)` applies
+`Screen:scaleBySize(size)` itself, so pass RAW sizes to `Font:getFace`/`fitTextFace`
+(preferred/minimum) and use `Screen:scaleBySize()` only for widget geometry and for the
+`max_width`/`max_height` bounds. A font size derived from a scaled dimension must go through
+`MahjongUI.scaledToRaw()` first; passing `Screen:scaleBySize(n)` as a font size scales the face
+twice on high-DPI canvases. `tests/mock.lua`'s `Font:getFace` applies the mock screen's scale and
+exposes `orig_size` (the raw request) so the regression suite can assert the intended typography.
+
+## Mahjong plugin — current state and key contracts (US-01..US-53 shipped)
 
 This repo builds `mahjong.koplugin` (Mahjong Solitaire). `development/IMPLEMENTATION_PLAN.md` is
 the source of truth for the locked design; the per-story detail lives in
 `development/implementation-plan/` (one file
-per user story; `_completed` in the filename marks shipped stories — US-01..US-50
-and US-52..US-53 shipped). The full history of *why* things are the way they are
+per user story; `_completed` in the filename marks shipped stories — US-01..US-53 shipped).
+The full history of *why* things are the way they are
 (rejected designs, shipped bugs) lives in `development/IMPLEMENTATION_PLAN.md`, the story files,
 and the code comments — this section is only the load-bearing facts an agent needs before touching
 the code.
@@ -498,7 +506,7 @@ mahjong.koplugin/            # the deliverable
 └── icons/*.svg              # generated tile faces + UI glyphs (gen_icons.py owns them all)
 tests/                       # official feature-driven suite (manifest.lua + support + suites)
 tools/                       # gen_icons.py, check_icons.py, preview.py (icon QA, not in suite)
-install_plugin.sh            # rsync to the Kindle over /mnt/d
+install_plugin.sh            # rsync to the Kindle over SSH, USB fallback (auto-detects the drive)
 example_app/casualkochess.koplugin/   # the chess/checkers reference plugin
 ```
 
@@ -581,11 +589,9 @@ example_app/casualkochess.koplugin/   # the chess/checkers reference plugin
     (`crab`, per-layer 77/50/15/2, grid x=1..14, y=0..7, the classic Microsoft Mahjong Titans
      crab transcribed from KMahjongg's `crab.layout`). US-49 adds the PySolFC animal layouts Hare
     (59/44/26/11/4), Horse (62/49/27/6), Tiger (62/58/18/6), Ram (69/52/20/3), Monkey
-    (60/44/23/15/2), and Rooster (66/44/26/7/1), all on x=0..14, y=0..7. The sorted built-in
-     registry is {bridge, cloud, confounding, crab, hare, horse, monkey, overpass, pyramid, ram,
-     red-dragon, rooster, spider, taipei, tictactoe, tiger, turtle, ziggurat}. US-50 adds Dog
+    (60/44/23/15/2), and Rooster (66/44/26/7/1), all on x=0..14, y=0..7. US-50 adds Dog
      (62/47/29/6), Snake (60/58/21/5), Boar (65/43/28/8), Ox (73/44/21/6), Wedges
-     (60/39/26/13/5/1), and Hourglass (74/40/12/10/8), taking the sorted built-in registry to
+     (60/39/26/13/5/1), and Hourglass (74/40/12/10/8). The sorted built-in registry is
      {boar, bridge, cloud, confounding, crab, dog, hare, horse, hourglass, monkey, overpass, ox,
      pyramid, ram, red-dragon, rooster, snake, spider, taipei, tictactoe, tiger, turtle, wedges,
      ziggurat}. Every
@@ -663,6 +669,15 @@ example_app/casualkochess.koplugin/   # the chess/checkers reference plugin
       `MahjongStats` (`total_time` feeds the average-time-per-win row). Both floating cards use
       bounded, automatically fitted typography and clamp their panel geometry to the runtime
       canvas; the stats columns stack only when the dual-column layout cannot fit.
+      Every window-level overlay the plugin opens is tracked on the owner (`_picker_dlg`,
+      `_help_dlg`, `_settings_dlg`, `_stats_dlg`, `_win_dlg`, `_pause_dlg`, `_exit_dialog`)
+      and closed by `_closeAuxDialogs()`/`onCloseWidget`; the transient
+      dead-board/reshuffle `ConfirmBox`es are self-managed by their pending tokens. Open
+      methods are idempotent (one picker/card at a time), and the floating cards' owner
+      hooks are guarded so they fire exactly once even though `closeDialog()` and
+      `CloseWidget` both run on a close; a framework-driven settings close restores the
+      timer/Awake that `openSettings` paused. A dispatcher-triggered relaunch must never
+      strand a `covers_fullscreen` card over the picker/file manager.
  12. **Long-press auto-solve (US-19):** KOReader `Button` fires `hold_callback` ~0.5 s after
      contact (the device-global `ges_hold_interval_ms`), NOT per-widget, so a ~10 s hold is
      implemented as arm/cancel: the Hint button is a `LongPressButton` (a `ButtonWidget` subclass
@@ -700,7 +715,10 @@ example_app/casualkochess.koplugin/   # the chess/checkers reference plugin
     otherwise (first launch, New Game, win "Play again") it shows the full-screen
     `mahjonglayoutselect.lua` picker — choosing a layout IS the New Game confirmation, so the
     old New Game `ConfirmBox` and the `confirm_new_game` setting are retired. The picker is an opaque
-    `InputContainer` (full-screen, not a floating card) with a fixed 3x4 paged grid of cards (one per registered layout, sorted id order); each card is a
+    `InputContainer` (full-screen, not a floating card) with a fixed 3x4 paged grid of cards.
+    `pickerLayoutIds()` orders the first 24 by the curated `PICKER_LAYOUT_ORDER` (the
+    original layouts first, then the PySolFC set), with any other registered layout
+    appended in sorted id order after them. Each card is a
     `FrameContainer` holding a `layoutThumbnail(id, w, h)` schematic (an `OverlapGroup` of small
     rounded `FrameContainer` tiles, one per layout position, per-layer up-left offset so the 3D
     shape reads) plus the layout name. A single full-screen `TapSelect` gesture hit-tests the
@@ -853,8 +871,8 @@ example_app/casualkochess.koplugin/   # the chess/checkers reference plugin
   which leaves the module's caches stale.
 - The mock captures `UIManager:scheduleIn`/`nextTick` into `ctx.scheduled` (US-30). Harnesses
   flush pending tasks with `ctx.runScheduled()` (snapshot semantics: tasks scheduled while one
-  runs — like the timer polling loop's reschedule — stay queued, so nothing spins). Tests that
-  override `um.scheduleIn` themselves (us11/12/17/18/19) keep their own capture and must run
+  runs — like the timer polling loop's reschedule — stay queued, so nothing spins). Suites that
+  override `um.scheduleIn` themselves keep their own capture and must run
    the deferred picker deal out of it.
 - Rendering-transition harnesses must put the game widget on the mock window stack when they
   test device-only sequencing. Direct `board` + `buildUILayout()` construction intentionally
@@ -885,14 +903,15 @@ example_app/casualkochess.koplugin/   # the chess/checkers reference plugin
 
 ### Installing/updating on the connected Kindle
 
-The Kindle now runs a SSH server, so the preferred (and only) transport in daily use is **SSH**
+The Kindle now runs a SSH server, so the preferred transport in daily use is **SSH**
 `root@192.168.2.213` with an **empty root password**. This is faster than USB/KMS and works
 over wi-fi. `install_plugin.sh` tries SSH first and only falls back to USB mass-storage
-(mounting D: under WSL) when SSH is unreachable.
+(auto-detecting the Kindle's Windows drive letter under WSL) when SSH is unreachable.
 
 ```
-./install_plugin.sh            # SSH → rsync over ssh → verify; falls back to /mnt/d
-./install_plugin.sh --unmount  # USB path only: then unmount D:
+./install_plugin.sh            # SSH → rsync over ssh → verify; falls back to the USB drive
+./install_plugin.sh --unmount  # USB path: install/update, then unmount
+./install_plugin.sh --drive E: # USB path: force the drive letter if detection is ambiguous
 ```
 
 After the SSH path the running KOReader instance is **stopped automatically** (SIGTERM to
@@ -914,16 +933,21 @@ The USB path leaves KOReader running; restart it manually.
   device tooling: a `rsync -rcn --delete` checksum dry-run prints nothing only when the trees
   are identical.
 
-**USB/KMS fallback (legacy, only when SSH is down):** the Kindle shows up in Windows as drive
-**D:** mounted here under `/mnt/d` (`sudo mount -t drvfs 'D:' /mnt/d`). The script pre-flights
-that Windows actually sees `D:\` (via `powershell.exe Test-Path`), so a
-disconnected/charging-only Kindle fails with a clear message. Gotchas handled by the script:
-- `/mnt/d` can linger as an empty leftover dir after unmount; the script checks `/proc/mounts`
-  (not `ls`) to decide whether to mount.
+**USB/KMS fallback (only when SSH is down):** Windows assigns the Kindle any free drive letter
+(it is often **E:** or **F:**, not necessarily `D:`), so the script asks Windows which non-C:
+volume holds `koreader\plugins` (preferring the volume labelled `Kindle`), mounts it with
+`sudo mount -t drvfs '<letter>:' <mount>`, and syncs the plugin. Overrides:
+`./install_plugin.sh --drive E:` (or `KINDLE_DRIVE=E:`) and `KINDLE_MOUNT=/mnt/kindle`. If the
+drive is already mounted (WSL's `/mnt/<letter>` or any `/mnt/*` mount containing
+`koreader/plugins`), it reuses that mount instead of mounting again. Gotchas handled by the
+script:
+- A disconnected/charging-only Kindle has no matching volume, so the script fails with a clear
+  message instead of touching an unrelated drive.
 - The Kindle's filesystem is FAT32 with no Unix perms/groups, so the USB path uses `rsync -r
   --delete` — NOT `rsync -a`, which fails with "Operation not permitted".
 After install, fully restart KOReader (plugins load at startup), then open over
-**Tools → Mahjong Solitaire**. If Windows stops seeing the drive after use, `sudo umount /mnt/d`.
+**Tools → Mahjong Solitaire**. Add `--unmount` to release the drive afterwards
+(`sudo umount /mnt/kindle` if a manual mount lingers).
 
 ## Reference
 

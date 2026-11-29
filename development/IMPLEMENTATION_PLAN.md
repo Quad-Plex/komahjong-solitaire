@@ -129,38 +129,10 @@ kindle_majong/
 │   ├── manifest.lua              # authoritative deterministic suite list
 │   ├── mock.lua                  # shared KOReader stubs (fresh context per suite)
 │   ├── support/                  # assertions, fixtures, picker and layout data
-│   ├── us01_shell.lua            # meta, menu, dispatcher, startGame/new-game/exit shell
-│   ├── us03_icons.lua            # installIconsIfNeeded copies every SVG
-│   ├── us06_board.lua            # 3D turtle: geometry, z-order, hit-test, taps, wiring
-│   ├── us06_paint.lua            # getSize/paint-contract regression
-│   ├── us07_gameplay.lua         # select/match/remove/win flow
-│   ├── us08_features.lua         # undo/hint/shuffle
-│   ├── us09_score.lua            # scoring, chain bonus, feedback band
-│   ├── us10_persistence.lua      # save/restore + settings dialog
-│   ├── us11_timer.lua            # timer refresh modes + interval settings
-│   ├── hud_bar.lua               # two-row HUD shape + setStats (preloaded by mock)
-│   ├── board_updates.lua         # incremental tile add/remove contract
-│   ├── us12_stats.lua            # win summary + lifetime stats
-│   ├── us13_stats.lua            # stats button + floating stats card
-│   ├── us14_layouts.lua          # layout registry + picker (US-14)
-│   ├── us15_spider.lua           # Spider layout (US-15)
-│   ├── us16_bridge.lua           # Bridge layout (shipped)
-│   ├── us17_pause.lua            # pause overlay
-│   ├── us18_penalties.lua        # hint/shuffle score penalties
-│   ├── us19_autosolve.lua        # long-press Hint auto-solver (US-19)
-│   ├── us21_picker.lua           # dynamic 3-col picker grid + scroll (US-21)
-│   ├── us22_ziggurat.lua         # Ziggurat layout (US-22)
-│   ├── us23_cloud.lua            # Cloud layout (US-23)
-│   ├── us24_tictactoe.lua        # Tic-Tac-Toe layout (US-24)
-│   ├── us25_red_dragon.lua       # Red Dragon layout (US-25)
-│   ├── us26_overpass.lua         # Overpass layout (US-26)
-│   ├── us27_pyramid.lua          # Pyramid's Walls layout (US-27)
-│   ├── us28_confounding.lua      # Confounding Cross layout (US-28)
-│   ├── us29_taipei.lua           # Taipei layout (US-29)
-│   ├── us30_picker_wins.lua      # picker polish: badges, tap feedback (US-30)
-│   ├── us31_layout_score.lua     # per-layout highscore chip (US-31)
-│   ├── us32_deadlock.lua         # failure recognition / loss dialog (US-32)
-│   └── us33_autosolve_lock.lua   # uninterruptible auto-solve (US-33)
+│   ├── contract/                 # plugin assets + per-layout contracts
+│   ├── unit/                     # pure rules, scoring, penalties, solvable deals
+│   ├── widget/                   # board, picker, chrome, dialogs, responsive UI
+│   └── integration/              # gameplay, lifecycle, persistence, timer, auto-solve, refresh
 └── mahjong.koplugin/             # the deliverable
     ├── _meta.lua
     ├── main.lua                  # lifecycle facade: plugin/menu/dispatch, UI composition,
@@ -169,6 +141,7 @@ kindle_majong/
     ├── mahjonggameplay.lua       # selection/match/undo/hint/shuffle controller boundary
     ├── mahjongtransitions.lua    # guarded deferred terminal-transition boundary
     ├── mahjongchrome.lua         # lower-chrome batching, baking, and settle retry boundary
+    ├── mahjongawake.lua          # auto-standby ownership for a visible game
     ├── mahjonglogic.lua          # pure logic: deck, free-tiles, match, win, shuffle, scoring,
     │                             #   persistence; re-exports the layout API (US-22a)
     ├── mahjonglayouts.lua        # pure layout module (US-22a): board specs + registry +
@@ -176,10 +149,15 @@ kindle_majong/
     ├── mahjongstats.lua          # pure lifetime stats (US-12)
     ├── mahjongboard.lua          # offset-layer 3D board widget (IconWidget/OverlapGroup + hit-test)
     ├── hudbar.lua                # 2-row top bar: buttons, title, stat chips, quit X
+    ├── mahjongui.lua             # shared responsive/typography helpers
     ├── mahjongsettings.lua       # floating settings dialog
     ├── mahjongstatswidget.lua    # floating stats screen (US-13)
     ├── mahjongpause.lua          # pause overlay (US-17)
+    ├── mahjonghelp.lua           # paged gameplay help / rules screen
     ├── mahjonglayoutselect.lua   # full-screen layout picker (US-14)
+    ├── mahjongwinsummary.lua     # floating win-summary card (US-12)
+    ├── mahjongi18n.lua           # translation loader (discovers translations/*.lua)
+    ├── translations/             # en.lua, de.lua, es.lua
     ├── icons/*.svg               # tile + overlay icons
     └── README.md                 # install/usage
 ```
@@ -187,7 +165,7 @@ kindle_majong/
 ## User stories
 
 Each story has its own file under `development/implementation-plan/`. A `_completed` suffix in the
-filename marks a shipped story; files without it are planned. Completed: **US-01..US-33, US-22a, US-37, US-48..US-50**.
+filename marks a shipped story; files without it are planned. Completed: **US-01..US-53 and US-22a**.
 
 | Story | File | Status |
 |---|---|---|
@@ -229,8 +207,8 @@ filename marks a shipped story; files without it are planned. Completed: **US-01
 | US-48 — Paged layout picker (fixed 3×4 pages) | [US-48_paged-layout-picker_completed.md](implementation-plan/US-48_paged-layout-picker_completed.md) | ✅ completed |
 | US-49 — Zodiac layouts I (Hare through Rooster) | [US-49_zodiac-layouts-one_completed.md](implementation-plan/US-49_zodiac-layouts-one_completed.md) | ✅ completed |
 | US-50 — Zodiac layouts II (Dog, Snake, Boar, Ox, Wedges and Hourglass) | [US-50_zodiac-layouts-two_completed.md](implementation-plan/US-50_zodiac-layouts-two_completed.md) | ✅ completed |
-| US-51 — Feature-driven test-suite transformation | [US-51_test-suite-transformation.md](implementation-plan/US-51_test-suite-transformation.md) | planned |
-| US-52 — Reliability, maintainability, and device-awake policy | [US-52_reliability-maintainability-and-awake-policy.md](implementation-plan/US-52_reliability-maintainability-and-awake-policy.md) | completed |
+| US-51 — Feature-driven test-suite transformation | [US-51_test-suite-transformation_completed.md](implementation-plan/US-51_test-suite-transformation_completed.md) | ✅ completed |
+| US-52 — Reliability, maintainability, and device-awake policy | [US-52_reliability-maintainability-and-awake-policy_completed.md](implementation-plan/US-52_reliability-maintainability-and-awake-policy_completed.md) | completed |
 | US-53 — Incremental game-controller module extraction | [US-53_controller-module-extraction_completed.md](implementation-plan/US-53_controller-module-extraction_completed.md) | completed |
 
 The US-21..US-29 stories added the full GNOME Mahjongg layout set once the registry + picker

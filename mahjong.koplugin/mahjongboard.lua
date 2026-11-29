@@ -81,25 +81,31 @@ end
 -- was Turtle-only) to a per-id cache; the board picks its entry by layout_id.
 local _layout_bounds_cache = {}
 local function layoutBounds(id)
-    if not _layout_bounds_cache[id] then
-        local grid = MahjongLogic.gridBounds(id)
-        local min_px, max_px = math.huge, -math.huge
-        local min_py, max_py = math.huge, -math.huge
-        for _, p in ipairs(MahjongLogic.buildLayout(id)) do
-            local ux = (p.x - grid.x_min) - p.layer * BEVEL_FRAC
-            local uy = (p.y - grid.y_min) - p.layer * BEVEL_FRAC
-            min_px = math.min(min_px, ux)
-            max_px = math.max(max_px, (p.x - grid.x_min) + 1 + BEVEL_FRAC) -- right edge + bevel
-            min_py = math.min(min_py, uy)
-            max_py = math.max(max_py, (p.y - grid.y_min) + 1 + BEVEL_FRAC) -- bottom edge + bevel
-        end
-        _layout_bounds_cache[id] = {
-            min_px = min_px,
-            min_py = min_py,
-            width_units = max_px - min_px,
-            height_units = max_py - min_py,
-        }
+    -- buildLayout(id) is memoized per id and invalidated when the layout is
+    -- (re-)registered. Remember which buildLayout table this entry came from
+    -- so a re-registered id picks up its new projection automatically, even
+    -- after deregisterLayout (there is no cross-module invalidation hook).
+    local layout = MahjongLogic.buildLayout(id)
+    local cached = _layout_bounds_cache[id]
+    if cached and cached.layout == layout then return cached end
+    local grid = MahjongLogic.gridBounds(id)
+    local min_px, max_px = math.huge, -math.huge
+    local min_py, max_py = math.huge, -math.huge
+    for _, p in ipairs(layout) do
+        local ux = (p.x - grid.x_min) - p.layer * BEVEL_FRAC
+        local uy = (p.y - grid.y_min) - p.layer * BEVEL_FRAC
+        min_px = math.min(min_px, ux)
+        max_px = math.max(max_px, (p.x - grid.x_min) + 1 + BEVEL_FRAC) -- right edge + bevel
+        min_py = math.min(min_py, uy)
+        max_py = math.max(max_py, (p.y - grid.y_min) + 1 + BEVEL_FRAC) -- bottom edge + bevel
     end
+    _layout_bounds_cache[id] = {
+        layout = layout,
+        min_px = min_px,
+        min_py = min_py,
+        width_units = max_px - min_px,
+        height_units = max_py - min_py,
+    }
     return _layout_bounds_cache[id]
 end
 

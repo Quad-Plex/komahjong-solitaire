@@ -51,12 +51,12 @@ function PauseWidget:init()
     local title = TextWidget:new{
         text = t("pause.title"),
         padding = 0,
-        face = Font:getFace("tfont", Screen:scaleBySize(20)),
+        face = Font:getFace("tfont", 20),
     }
     local hint = TextWidget:new{
         text = t("pause.body"),
         padding = 0,
-        face = Font:getFace("smallinfofont", Screen:scaleBySize(16)),
+        face = Font:getFace("smallinfofont", 16),
         fgcolor = Blitbuffer.COLOR_DARK_GRAY,
     }
     local resume_btn = ButtonWidget:new{
@@ -72,6 +72,8 @@ function PauseWidget:init()
         callback = function() self:resume() end,
     }
     self._resume_btn = resume_btn
+    self._title_widget = title
+    self._body_widget = hint
 
     local gap = Screen:scaleBySize(14)
     local panel = FrameContainer:new{

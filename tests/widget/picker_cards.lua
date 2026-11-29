@@ -277,6 +277,34 @@ expect(last_close5 and last_close5.widget == picker5
     "the confirmed win-case exit requests a full-screen refresh (got "
     .. tostring(last_close5 and last_close5.refreshtype) .. ")")
 
+-- ---- Registered layouts without a translation use their registry name --------
+
+local custom_spec = {
+    { layer = 0, kind = "row", x_min = 0, x_max = 1, y = 0 },
+    { layer = 0, kind = "row", x_min = 0, x_max = 1, y = 1 },
+}
+Logic.registerLayout{ id = "zz-custom", name = "Custom Board", spec = custom_spec }
+local custom_picker = LayoutSelect:new{}
+local function findCard(picker, id)
+    for _, r in ipairs(picker._card_rects or {}) do
+        if r.id == id then return r end
+    end
+end
+local custom_rect = findCard(custom_picker, "zz-custom")
+if not custom_rect then
+    custom_picker:setPage(custom_picker.page_count)
+    custom_rect = findCard(custom_picker, "zz-custom")
+end
+expect(custom_rect ~= nil, "a custom-registered layout appears in the picker")
+if custom_rect then
+    expect(custom_rect.card[1][1][4].text == "Custom Board",
+        "an untranslated registered layout shows its registry name, not 'layout.<id>'")
+end
+local I18n = ctx.loadPlugin("mahjongi18n")
+expect(I18n.has("layout.turtle") and not I18n.has("layout.zz-custom"),
+    "I18n.has distinguishes catalog entries from missing keys")
+Logic.deregisterLayout("zz-custom")
+
 if failures == 0 then
     print("\nALL US-30 PICKER-POLISH CHECKS PASSED")
 else

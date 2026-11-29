@@ -10,8 +10,8 @@ A native Mahjong Solitaire (Shanghai) plugin for KOReader, optimized for e-ink d
   Hourglass. The first twelve are GNOME Mahjongg maps and the twelve compact
   multi-layer layouts are from PySolFC. A full-screen paged layout
   picker lets you choose one to start a game. Picker cards
-  show a thumbnail schematic, a win-count trophy badge, and a best-score chip
-  per layout.
+  show a thumbnail schematic, a win-count badge, and — once earned — a
+  best-score trophy chip and a fastest-time chip per layout.
 - **3D Board:** Renders the 144-tile stack as an outward-bevel 3D structure
   with portrait tiles and per-layer up-left offsets; bevels step cleanly onto
   the tiles beneath.
@@ -30,8 +30,8 @@ A native Mahjong Solitaire (Shanghai) plugin for KOReader, optimized for e-ink d
   replaced by another viable tile.
 - **Win summary + stats:** A win dialog and a lifetime-stats screen, with a confirm-gated reset.
 - **Localization:** The available language files are discovered automatically and appear in
-  Mahjong's Settings. English and German are bundled. On first launch, German KOReader locales
-  select German automatically; English is the fallback for English and all other KOReader locales.
+  Mahjong's Settings. English, German, and Spanish are bundled. On first launch, a matching
+  KOReader locale selects that language; English is the fallback for all others.
 
 ## Installation
 
@@ -61,7 +61,8 @@ device, then fully restart KOReader.
 ## Scoring
 
 - **Base Score:** 10 points per matched pair.
-- **Chain Bonus:** +50 when consecutive matches are of the same tile group.
+- **Chain Bonus:** +50 when two consecutive matches are the same tile face, or are any two
+  flowers / any two seasons (a "tile group"). Different numbers of the same suit do not chain.
 - **Penalties:** 5 per hint session and 10 per manual shuffle. Penalties may
   reduce the score below zero and are not refunded by undo.
 

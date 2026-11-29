@@ -11,12 +11,18 @@
 #      SSH) so state saves cleanly and the new plugin loads on restart.
 #
 #   2. USB mass-storage (fallback when SSH is unreachable). The Kindle is
-#      plugged into Windows as drive D:, which WSL exposes under /mnt/d. The
-#      plugin is synced into /mnt/d/koreader/plugins.
+#      plugged into Windows, which assigns it some drive letter (E:, F:, …).
+#      The script asks Windows which drive holds koreader/plugins (preferring
+#      the volume labelled "Kindle"), mounts it in WSL, and syncs the plugin
+#      into <drive>/koreader/plugins. Use --drive to override detection.
 #
 # Usage:
-#   ./install_plugin.sh            # install/update (leave the device mounted)
-#   ./install_plugin.sh --unmount  # USB path only: install/update, then unmount D:
+#   ./install_plugin.sh                    # install/update (leave the device mounted)
+#   ./install_plugin.sh --unmount          # USB path: install/update, then unmount
+#   ./install_plugin.sh --drive E:         # USB path: force the Kindle's drive letter
+#   KINDLE_DRIVE=F: ./install_plugin.sh    # same, via the environment
+#   KINDLE_MOUNT=/mnt/kindle ./install_plugin.sh
+#                                          # USB path: mount point override
 #
 # After installing, fully restart KOReader on the Kindle (plugins load at
 # startup) and open the menu: Tools -> Mahjong Solitaire. With the SSH path
@@ -45,20 +51,65 @@ SSH_OPTS=(-o ConnectTimeout=6 -o StrictHostKeyChecking=no -o UserKnownHostsFile=
 SSH_CMD=(sshpass -e ssh "${SSH_OPTS[@]}" "$SSH_USER@$SSH_HOST")
 
 # --- USB mass-storage settings (fallback) ---------------------------------
-KINDLE_MOUNT="/mnt/d"
-KINDLE_PLUGINS_DIR="$KINDLE_MOUNT/koreader/plugins"
-KINDLE_PLUGIN_DEST="$KINDLE_PLUGINS_DIR/mahjong.koplugin"
-DRIVE_LABEL='D:'
+# KINDLE_MOUNT is only used when the detected drive is not already mounted in
+# WSL. KINDLE_DRIVE / --drive force a drive letter when auto-detection cannot
+# pick the right volume.
+KINDLE_MOUNT="${KINDLE_MOUNT:-/mnt/kindle}"
+KINDLE_DRIVE="${KINDLE_DRIVE:-}"
+
+usage() {
+    sed -n '/^# Usage:/,/^# Requires/p' "$0" | sed 's/^# \{0,1\}//'
+}
 
 UNMOUNT_AFTER=false
-case "${1:-}" in
-    "") ;;
-    --unmount) UNMOUNT_AFTER=true ;;
-    *)
-        echo "Usage: $0 [--unmount]" >&2
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --unmount)
+            UNMOUNT_AFTER=true
+            ;;
+        --drive)
+            shift
+            if [[ -z "${1:-}" ]]; then
+                echo "ERROR: --drive needs a drive letter (e.g. --drive E:)" >&2
+                exit 2
+            fi
+            KINDLE_DRIVE="$1"
+            ;;
+        --drive=*)
+            KINDLE_DRIVE="${1#*=}"
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "ERROR: unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+# Normalize a Windows drive letter to the "X:" form drvfs expects.
+normalize_drive() {
+    local drive="${1:-}"
+    drive="$(printf '%s' "$drive" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+    case "$drive" in
+        [A-Z]) drive="${drive}:" ;;
+        [A-Z]:) ;;
+        *) return 1 ;;
+    esac
+    printf '%s' "$drive"
+}
+
+if [[ -n "$KINDLE_DRIVE" ]]; then
+    KINDLE_DRIVE_INPUT="$KINDLE_DRIVE"
+    if ! KINDLE_DRIVE="$(normalize_drive "$KINDLE_DRIVE")"; then
+        echo "ERROR: '$KINDLE_DRIVE_INPUT' is not a drive letter (expected e.g. E: or E)." >&2
         exit 2
-        ;;
-esac
+    fi
+fi
 
 echo "==> Mahjong plugin install/update"
 echo "    source : $PLUGIN_SRC"
@@ -170,63 +221,145 @@ try_ssh() {
 # ---------------------------------------------------------------------------
 # Method 2: USB mass-storage copy (fallback if SSH is unreachable).
 # ---------------------------------------------------------------------------
-usb_copy() {
-    # 0. Pre-flight: does Windows actually see the device as D: ?
+
+# Ask Windows for the drive that holds koreader/plugins. The Kindle's volume
+# label is preferred, then any non-C: disk with koreader/plugins. KINDLE_DRIVE
+# / --drive skips detection.
+detect_kindle_drive() {
+    local found
+    if [[ -n "$KINDLE_DRIVE" ]]; then
+        printf '%s' "$KINDLE_DRIVE"
+        return 0
+    fi
     if command -v powershell.exe >/dev/null 2>&1; then
-        if ! powershell.exe -NoProfile -Command "if (Test-Path 'D:\\') { 'TRUE' } else { 'FALSE' }" 2>/dev/null | grep -qi true; then
-            echo "ERROR: Windows does not see a D: drive." >&2
-            echo "       Connect the Kindle and make sure it is mounted as D:" >&2
-            echo "       (it must be in USB mass-storage mode, not charging only)." >&2
-            return 1
+        found="$(powershell.exe -NoProfile -Command - 2>/dev/null <<'PS' | tr -d '\r' | head -1
+$disks = Get-CimInstance Win32_LogicalDisk |
+    Where-Object { $_.DeviceID -ne 'C:' } |
+    Sort-Object @{Expression={ if ($_.VolumeName -eq 'Kindle') { 0 } else { 1 } }}, DeviceID
+foreach ($d in $disks) {
+    if ($d.VolumeName -eq 'Kindle' -or (Test-Path ($d.DeviceID + '\koreader\plugins'))) {
+        $d.DeviceID
+        break
+    }
+}
+PS
+)"
+        if [[ -n "$found" ]]; then
+            normalize_drive "$found" && return 0
         fi
     fi
+    return 1
+}
 
-    # 1. Make sure the device is mounted and accessible.
-    is_mounted() { grep -q " $KINDLE_MOUNT " /proc/mounts 2>/dev/null; }
-    is_accessible() { ls "$KINDLE_MOUNT" >/dev/null 2>&1; }
-    mount_device() {
-        sudo mkdir -p "$KINDLE_MOUNT" 2>/dev/null || true
-        if sudo mount -t drvfs "$DRIVE_LABEL" "$KINDLE_MOUNT" 2>/dev/null; then
+# A Kindle that is already mounted (either by WSL or by hand) whose plugins dir
+# is visible. This covers hosts without Windows drive letters (native Linux).
+find_mounted_kindle() {
+    local mp
+    while read -r _ mp _; do
+        case "$mp" in
+            /mnt/*|/media/*|/run/media/*) ;;
+            *) continue ;;
+        esac
+        if [[ -d "$mp/koreader/plugins" ]]; then
+            printf '%s' "$mp"
             return 0
         fi
-        sudo umount "$KINDLE_MOUNT" 2>/dev/null || true
-        sudo mount -t drvfs "$DRIVE_LABEL" "$KINDLE_MOUNT" 2>/dev/null
+    done < /proc/mounts
+    return 1
+}
+
+# Where an already-mounted drive lives (WSL auto-mounts drives at /mnt/<letter>,
+# but the mount point can be elsewhere). Prints the path, or fails.
+existing_mount_for_drive() {
+    local drive="$1" letter candidate
+    letter="$(printf '%s' "$drive" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+    candidate="/mnt/$letter"
+    if [[ -d "$candidate" ]] && command -v mountpoint >/dev/null 2>&1 \
+        && mountpoint -q "$candidate"; then
+        printf '%s' "$candidate"
+        return 0
+    fi
+    candidate="$(awk -v d="$drive" \
+        '$3 ~ /^(drvfs|9p)$/ && index($1, d) == 1 { print $2; exit }' /proc/mounts 2>/dev/null)"
+    if [[ -n "$candidate" ]]; then
+        printf '%s' "$candidate"
+        return 0
+    fi
+    return 1
+}
+
+usb_copy() {
+    local drive mount_point="" plugins_dir plugin_dest mounted_here=false
+
+    cleanup_mount() {
+        if $mounted_here; then
+            sudo umount "$mount_point" 2>/dev/null || true
+            mounted_here=false
+        fi
     }
 
-    if ! is_mounted || ! is_accessible; then
-        if is_mounted && ! is_accessible; then
-            sudo umount "$KINDLE_MOUNT" 2>/dev/null || true
-        fi
-        echo "==> Device not mounted; mounting $DRIVE_LABEL"
-        if ! mount_device; then
-            echo "ERROR: could not mount $DRIVE_LABEL at $KINDLE_MOUNT." >&2
-            echo "       Is the Kindle connected and assigned drive letter D:?" >&2
-            return 1
+    if [[ -n "$KINDLE_DRIVE" ]]; then
+        drive="$KINDLE_DRIVE"
+    elif drive="$(detect_kindle_drive)"; then
+        :
+    elif mount_point="$(find_mounted_kindle)"; then
+        drive=""
+        echo "==> Using already-mounted Kindle at $mount_point"
+    else
+        echo "ERROR: could not find the Kindle as a USB drive." >&2
+        echo "       Connect it in USB mass-storage mode (not charging only), then retry." >&2
+        echo "       If Windows assigned an unusual letter, pass --drive E: (see --help)." >&2
+        return 1
+    fi
+
+    if [[ -z "$mount_point" ]]; then
+        echo "==> Kindle drive: $drive"
+        if mount_point="$(existing_mount_for_drive "$drive")"; then
+            echo "==> Using existing mount at $mount_point"
+        else
+            mount_point="$KINDLE_MOUNT"
+            echo "==> Mounting $drive at $mount_point"
+            sudo mkdir -p "$mount_point" 2>/dev/null || true
+            if ! sudo mount -t drvfs "$drive" "$mount_point" 2>/dev/null; then
+                sudo umount "$mount_point" 2>/dev/null || true
+                if ! sudo mount -t drvfs "$drive" "$mount_point" 2>/dev/null; then
+                    echo "ERROR: could not mount $drive at $mount_point." >&2
+                    return 1
+                fi
+            fi
+            mounted_here=true
         fi
     fi
 
-    if [[ ! -d "$KINDLE_PLUGINS_DIR" ]]; then
-        echo "ERROR: KOReader plugins dir not found at $KINDLE_PLUGINS_DIR." >&2
+    plugins_dir="$mount_point/koreader/plugins"
+    plugin_dest="$plugins_dir/mahjong.koplugin"
+
+    if [[ ! -d "$plugins_dir" ]]; then
+        echo "ERROR: KOReader plugins dir not found at $plugins_dir." >&2
         echo "       Is this a jailbroken Kindle with KOReader installed?" >&2
+        cleanup_mount
         return 1
     fi
 
     # 2. Sync the plugin dir (mirrors: also removes stale files). FAT16/32 has
     #    no Unix perms/groups, so do NOT use -a (that fails on ownership).
-    echo "==> Syncing plugin to $KINDLE_PLUGIN_DEST"
-    mkdir -p "$KINDLE_PLUGIN_DEST"
-    rsync -r --delete "$PLUGIN_SRC/" "$KINDLE_PLUGIN_DEST/"
+    echo "==> Syncing plugin to $plugin_dest"
+    mkdir -p "$plugin_dest"
+    rsync -r --delete "$PLUGIN_SRC/" "$plugin_dest/"
 
     # 3. Verify the copy is identical to the source.
-    verify_copy "$PLUGIN_SRC" "$KINDLE_PLUGIN_DEST" || return 1
+    if ! verify_copy "$PLUGIN_SRC" "$plugin_dest"; then
+        cleanup_mount
+        return 1
+    fi
 
     echo
     echo "Installed. On the Kindle, fully restart KOReader, then open"
     echo "the menu: Tools -> Mahjong Solitaire."
 
     if $UNMOUNT_AFTER; then
-        echo "==> Unmounting $KINDLE_MOUNT"
-        sudo umount "$KINDLE_MOUNT"
+        echo "==> Unmounting $mount_point"
+        sudo umount "$mount_point"
     fi
     return 0
 }

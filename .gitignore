@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+tests/.tmp/
+preview.png
+mahjong.koplugin-v*.zip

@@ -794,8 +794,8 @@ end
 -- LuaSettings can write to disk. The board is stored as-is (a flat
 -- posKey -> kind table, which is what makes this story a plain table), and
 -- the undo history is flattened to compact arrays
--- { ax, ay, al, bx, by, bl, ka, kb, score, prev_last, prev_match_elapsed } instead of nested
--- tables, so a mid-game save stays small.
+-- { ax, ay, al, bx, by, bl, ka, kb, score, prev_last } (10 fields) instead of
+-- nested tables, so a mid-game save stays small.
 --
 -- A valid mid-game state satisfies `tileCount(board) + 2 * #history == 144`
 -- (every move removes exactly 2 tiles and pushes exactly one history entry);
@@ -1059,14 +1059,14 @@ function MahjongLogic.runSelfTests()
     check(not MahjongLogic.matches("flower1", "b1"), "flower never matches a suited tile")
     check(not MahjongLogic.matches("east", "south"), "east does not match south")
 
-    -- Layout shape + registry self-tests moved to mahjonglayouts.lua (US-22a);
-    -- run them here so `lua mahjonglogic.lua` still validates the whole chain
-    -- (deck/removal logic plus the per-layout shapes and the registry).
-    Layouts.runSelfTests()
+    -- Layout shape + registry self-tests live in mahjonglayouts.lua (US-22a)
+    -- and are run by tests/run.sh as their own stage. Do not invoke them here:
+    -- the logic suite is required by the plugin at load time, so a cross-call
+    -- ran the whole layout suite twice per test run.
 
     -- A throwaway layout can be registered at test time and drives the
     -- parameterized GAMEPLAY paths end-to-end (deal → free tiles), mirroring
-    -- what tests/us14_layouts.lua does with the board widget. Use a small
+    -- what tests/widget/board_geometry.lua does with the board widget. Use a small
     -- 8-position pyramid so the test is cheap.
     local toy_spec = {
         { layer = 0, kind = "row",   x_min = 0, x_max = 1, y = 0 },
@@ -1886,10 +1886,17 @@ function MahjongLogic.runSelfTests()
     return true
 end
 
--- Run self-tests when executed directly (`lua mahjonglogic.lua`) or with
--- `lua mahjonglogic.lua --selftest`.
--- luacheck: no unused args
-if select("#", ...) == 0 then
+-- Run self-tests only when this file is the executed script (`lua
+-- mahjonglogic.lua`, optionally with `--selftest`). The old
+-- `select("#", ...) == 0` guard also fired when another module require()d this
+-- one, so `lua mahjonglogic.lua` ran the whole layout suite a second time.
+local function isDirectRun()
+    local source = (debug.getinfo(1, "S").source or ""):gsub("^@", "")
+    local script = arg and arg[0]
+    if not script or script == "" then return false end
+    return source == script
+end
+if isDirectRun() then
     MahjongLogic.runSelfTests()
 end
 

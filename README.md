@@ -93,8 +93,9 @@ thumbnail, human win count, and, when available, per-layout best score and faste
 ## Scoring
 
 - Each pair is worth 10 points.
-- A same-group chain awards a 50-point bonus. Groups include suits, winds, dragons, flowers,
-  and seasons.
+- A chain bonus of 50 points is awarded when two consecutive matches belong to the same tile
+  group: the same tile face, or any two flowers / any two seasons. Matching different numbers of
+  the same suit does not chain.
 - Fast consecutive clears award escalating combo bonuses.
 - Showing a hint costs 5 points once per hint session.
 - A user-initiated shuffle costs 10 points.
@@ -216,7 +217,9 @@ tests/run.sh
 ```
 
 This runs Lua syntax checks, `luacheck`, pure-module self-tests, and the feature-driven headless
-test suites. Icon assets are generated rather than hand-edited:
+test suites. The same command runs in CI on every push and pull request
+(`.github/workflows/tests.yml`), and the release workflow runs it before publishing. Icon assets
+are generated rather than hand-edited:
 
 ```bash
 python3 tools/gen_icons.py

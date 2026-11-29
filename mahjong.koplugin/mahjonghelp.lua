@@ -35,9 +35,10 @@ local HelpWidget = InputContainer:extend{
 
 local function label(value, size, color, max_width)
     local text = t(value)
-    local preferred = Screen:scaleBySize(size or 15)
+    -- Raw font size (Font:getFace scales it); the bounds stay scaled pixels.
+    local preferred = size or 15
     local face = MahjongUI.fitTextFace(text, "smallinfofont", preferred,
-        Screen:scaleBySize(8), max_width or Screen:getWidth(),
+        8, max_width or Screen:getWidth(),
         math.max(1, Screen:scaleBySize((size or 15) + 5)))
     return TextWidget:new{
         text = text, padding = 0, face = face,
@@ -85,16 +86,22 @@ end
 
 local function icon_group(names, description, group_size, max_width)
     group_size = group_size or #names
-    local icon_size = Screen:scaleBySize(34)
+    -- Layout size in scaled pixels. The local `icon()` wrapper below applies
+    -- Screen:scaleBySize() (as does IconWidget's default size), so hand it a
+    -- RAW size derived from the scaled target; passing icon_px straight through
+    -- would scale twice, and the old /scaleBySize(1) un-scale rounded the factor
+    -- up and mis-sized icons off 600px screens.
+    local icon_px = Screen:scaleBySize(34)
     local row_gap = Screen:scaleBySize(1)
     local boundary_gap = Screen:scaleBySize(12)
     if max_width then
-        icon_size = math.min(icon_size,
+        icon_px = math.min(icon_px,
             math.max(2, math.floor((max_width - (group_size - 1) * row_gap) / group_size)))
     end
+    local icon_raw = MahjongUI.scaledToRaw(icon_px)
     local icons = {}
     for i, name in ipairs(names) do
-        icons[#icons + 1] = icon(name, icon_size / Screen:scaleBySize(1))
+        icons[#icons + 1] = icon(name, icon_raw)
         if i < #names then
             icons[#icons + 1] = HorizontalSpan:new{
                 width = i % group_size == 0 and boundary_gap or row_gap,
@@ -103,14 +110,14 @@ local function icon_group(names, description, group_size, max_width)
     end
     local group = { align = "left" }
     local boundary_count = math.floor((#names - 1) / group_size)
-    local total_width = #names * icon_size + (#names - 1 - boundary_count) * row_gap
+    local total_width = #names * icon_px + (#names - 1 - boundary_count) * row_gap
         + boundary_count * boundary_gap
     if max_width and #names > group_size and total_width > max_width then
         group = { align = "left" }
         for first = 1, #names, group_size do
             local row = {}
             for i = first, math.min(first + group_size - 1, #names) do
-                row[#row + 1] = icon(names[i], icon_size / Screen:scaleBySize(1))
+                row[#row + 1] = icon(names[i], icon_raw)
                 if i < math.min(first + group_size - 1, #names) then
                     row[#row + 1] = HorizontalSpan:new{ width = row_gap }
                 end
@@ -130,8 +137,8 @@ local function icon_group(names, description, group_size, max_width)
 end
 
 local function board_tile(board, x, y, layer, marker, px, py, tw, th, tile_w, tile_h)
-    local marker_face = MahjongUI.fitTextFace(marker, "tfont", Screen:scaleBySize(26),
-        Screen:scaleBySize(8), math.max(1, tw - Screen:scaleBySize(4)),
+    local marker_face = MahjongUI.fitTextFace(marker, "tfont", 26,
+        8, math.max(1, tw - Screen:scaleBySize(4)),
         math.max(1, th - Screen:scaleBySize(4)))
     local marker_widget = TextWidget:new{
         text = marker, padding = 0, bold = true,
@@ -236,7 +243,7 @@ function HelpWidget:buildPage()
     local title = TextWidget:new{
         text = t("help.title"), padding = 0, bold = true, underline = true,
         face = MahjongUI.fitTextFace(t("help.title"), "tfont",
-            Screen:scaleBySize(compact and 17 or 21), Screen:scaleBySize(10),
+            compact and 17 or 21, 10,
             math.max(1, inner_w - 2 * Screen:scaleBySize(34)), Screen:scaleBySize(32)),
         max_width = math.max(1, inner_w - 2 * Screen:scaleBySize(34)),
         truncate_with_ellipsis = true,
@@ -250,8 +257,8 @@ function HelpWidget:buildPage()
     }
     local function section_heading(value)
         local text = t(value)
-        local heading_face = MahjongUI.fitTextFace(text, "tfont", Screen:scaleBySize(18),
-            Screen:scaleBySize(10), inner_w, Screen:scaleBySize(26))
+        local heading_face = MahjongUI.fitTextFace(text, "tfont", 18,
+            10, inner_w, Screen:scaleBySize(26))
         return CenterContainer:new{
             TextWidget:new{
                 text = text, padding = 0, bold = true, face = heading_face,
@@ -452,11 +459,19 @@ function HelpWidget:onShow()
     UIManager:setDirty(self, "full")
     return true
 end
-function HelpWidget:closeDialog()
+-- Notify the owner exactly once. closeDialog() runs before UIManager:close(),
+-- which also dispatches CloseWidget (-> onCloseWidget); the old code therefore
+-- ran the owner's onClose hook twice for every close X / tap-outside.
+function HelpWidget:notifyClose()
+    if self._closed_hook then return end
+    self._closed_hook = true
     if self.onClose then self.onClose() end
+end
+function HelpWidget:closeDialog()
+    self:notifyClose()
     UIManager:close(self, "full")
 end
-function HelpWidget:onCloseWidget() if self.onClose then self.onClose() end end
+function HelpWidget:onCloseWidget() self:notifyClose() end
 function HelpWidget:onTapClose(_, ges)
     if ges and ges.pos and ges.pos.notIntersectWith and self._panel_geom
             and ges.pos:notIntersectWith(self._panel_geom) then self:closeDialog() end

@@ -108,7 +108,17 @@ if help and help[1] then
     expect(page_two.value, "help page two explains penalties and combo scoring")
 end
 
+-- The owner's onClose hook must fire exactly once per close: UIManager:close
+-- also dispatches CloseWidget, and the old closeDialog + onCloseWidget pair
+-- invoked the hook twice.
+local close_calls = 0
+local original_on_close = help.onClose
+help.onClose = function(...)
+    close_calls = close_calls + 1
+    return original_on_close(...)
+end
 help:closeDialog()
+expect(close_calls == 1, "help notifies its owner exactly once on close")
 expect(ctx.window_stack[#ctx.window_stack].widget == picker,
     "closing help returns to the layout picker")
 expect(picker._page_footer_group[1] == picker._page_left
@@ -116,6 +126,24 @@ expect(picker._page_footer_group[1] == picker._page_left
         and picker._page_footer_group[5] == picker._page_right,
     "picker page buttons reappear after help closes")
 expect(mj._help_dlg == nil, "closing help clears the owner reference")
+
+-- Icon sizes must follow the screen scale exactly once. The old code tried to
+-- un-scale with `/ Screen:scaleBySize(1)`; with a rounding scale (ceil) that
+-- factor is too large and the tiles come out at 39px instead of 51px. An
+-- exactly-multiplicative scale cannot tell the two formulas apart.
+ctx.screen.scaleBySize = function(_, px) return math.ceil(px * 1.5) end
+local Help = ctx.loadPlugin("mahjonghelp")
+local scaled_help = Help:new{}
+local bevel_width
+local function find_bevel(node)
+    if type(node) ~= "table" then return end
+    if node.icon == "mahjong/bevel_right" then bevel_width = node.width end
+    for _, child in ipairs(node) do find_bevel(child) end
+end
+find_bevel(scaled_help)
+expect(bevel_width == 51,
+    "help tile icons keep their intended size on a rounding 1.5x canvas (got " .. tostring(bevel_width) .. ")")
+ctx.screen.scaleBySize = function(_, px) return px end
 
 if failures > 0 then
     os.exit(1)

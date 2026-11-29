@@ -284,6 +284,36 @@ end
 expect(not mj_still_on_stack, "exit removed the plugin widget from the window stack")
 expect(mj.board == nil, "onCloseWidget cleared self.board")
 
+-- ---- Re-registering a layout invalidates the board geometry cache ------------
+--
+-- mahjongboard keeps its own projection-bounds cache per layout id. It cannot
+-- rely on mahjonglayouts' cache invalidation, so it keys entries to the
+-- memoized buildLayout table and must pick up a new spec after
+-- registerLayout(id) replaces it.
+local narrow_spec = {
+    { layer = 0, kind = "row", x_min = 0, x_max = 0, y = 0 },
+    { layer = 0, kind = "row", x_min = 0, x_max = 0, y = 1 },
+}
+Logic.registerLayout{ id = "zz-recache", name = "Recache", spec = narrow_spec }
+local tall_board = Board:new{
+    board = Logic.newGame("zz-recache", 3),
+    layout_id = "zz-recache",
+    width = 600, height = 800,
+}
+local wide_spec = {
+    { layer = 0, kind = "row", x_min = 0, x_max = 6, y = 0 },
+    { layer = 0, kind = "row", x_min = 0, x_max = 6, y = 1 },
+}
+Logic.registerLayout{ id = "zz-recache", name = "Recache", spec = wide_spec }
+local wide_board = Board:new{
+    board = Logic.newGame("zz-recache", 3),
+    layout_id = "zz-recache",
+    width = 600, height = 800,
+}
+expect(wide_board.tw < tall_board.tw,
+    "a re-registered layout's new shape is used by the board geometry cache")
+Logic.deregisterLayout("zz-recache")
+
 if failures == 0 then
     print("\nALL US-06 (3D turtle) BOARD CHECKS PASSED")
 else

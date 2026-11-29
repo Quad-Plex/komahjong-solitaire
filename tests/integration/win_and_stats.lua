@@ -236,6 +236,19 @@ expect(mj1.game_won == true, "showWinDialog sets the game_won flag")
 expect(store.stats ~= nil and store.stats.games_won == 1 and store.stats.best_score == 80,
     "the win was persisted to the stats key")
 expect(store.game == nil, "a won board is still not saved under the game key")
+expect(mj1._win_dlg == win_summary, "the win summary is tracked by the owner")
+
+-- A restart/close dismisses the tracked card instead of stranding it (the
+-- card used to hover over the layout picker / file manager). The summary's
+-- callbacks stay usable for the Play again checks below.
+mj1:_closeAuxDialogs()
+expect(mj1._win_dlg == nil,
+    "closing auxiliary cards clears the tracked win summary")
+local win_left = 0
+for _, e in ipairs(ctx.window_stack) do
+    if e.widget and e.widget.name == "mahjongwinsummary" then win_left = win_left + 1 end
+end
+expect(win_left == 0, "the win summary is removed from the window stack")
 
 -- ---- Play again starts a new game and keeps the streak ------------------------
 

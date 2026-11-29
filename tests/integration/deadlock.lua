@@ -457,6 +457,67 @@ expect(mj_best.shuffles_used == 1, "best-of-15 shuffle charges one penalty")
 Logic.shuffleBoard = original_shuffle
 um.scheduleIn = original_schedule
 
+-- ---- A stale candidate search must never commit into a replaced board --------
+--
+-- The candidate loop yields to the UI loop between candidates, so the board can
+-- be replaced while it runs. The search is bound to its starting board: a
+-- stale candidate must not merge the old layout's keys into the replacement
+-- (that used to corrupt the save and fool hasMoves with phantom tiles).
+ctx.scheduled = {}
+local mj_stale = Mahjong:new()
+mj_stale.board = Logic.newGame("turtle", 42)
+mj_stale.layout = "turtle"
+mj_stale:buildUILayout()
+mj_stale:shuffleBestDeadBoard(10, true)
+ctx.runScheduled(1)                       -- one turtle candidate
+local replaced = boardWith{
+    { 0, 0, 0, "b1" }, { 1, 0, 0, "b1" },
+    { 0, 1, 0, "c1" }, { 1, 1, 0, "c1" },
+}
+mj_stale.board = replaced                  -- replaced without the new-game path
+for _ = 1, 25 do ctx.runScheduled(1) end
+expect(Logic.tileCount(mj_stale.board) == 4,
+    "a stale dead-board search cannot merge tiles into a replaced board")
+expect(mj_stale._shuffle_active == false,
+    "an abandoned dead-board search releases the input lock")
+
+local mj_newgame = Mahjong:new()
+mj_newgame.board = Logic.newGame("turtle", 42)
+mj_newgame.layout = "turtle"
+mj_newgame:buildUILayout()
+mj_newgame:shuffleBestDeadBoard(10, true)
+ctx.runScheduled(1)                       -- one candidate in flight
+mj_newgame:startGameWithLayout("spider")  -- cancel + replace
+for _ = 1, 25 do ctx.runScheduled(1) end
+local spider_ok = Logic.tileCount(mj_newgame.board) == 144
+for key in pairs(mj_newgame.board) do
+    local x, y, l = key:match("^([%d%.]+),([%d%.]+),(%d+)$")
+    if not x or not Logic.isLayoutPosition(tonumber(x), tonumber(y), tonumber(l), "spider") then
+        spider_ok = false
+    end
+end
+expect(spider_ok, "starting a new game cancels an in-flight dead-board search")
+expect(mj_newgame._shuffle_active == false,
+    "the new game clears the dead-board search lock")
+
+-- Input is inert while the candidate search owns the board.
+local mj_lock = Mahjong:new()
+mj_lock.board = boardWith{
+    { 4, 2, 0, "b1" }, { 4, 2, 1, "b1" },
+    { 5, 2, 0, "c1" }, { 5, 2, 1, "c1" },
+}
+mj_lock.layout = "turtle"
+mj_lock:buildUILayout()
+mj_lock.history = {}
+mj_lock._shuffle_active = true
+local before_lock = Logic.tileCount(mj_lock.board)
+mj_lock:handleTileTap(5, 2, 1)
+mj_lock:undo()
+mj_lock:showHint()
+expect(Logic.tileCount(mj_lock.board) == before_lock,
+    "taps, undo and hints are inert while the dead-board search runs")
+mj_lock._shuffle_active = false
+
 -- ---- Confirmed ordinary shuffle rebuilds after the dialog closes -------------
 
 local mj_confirm = Mahjong:new()

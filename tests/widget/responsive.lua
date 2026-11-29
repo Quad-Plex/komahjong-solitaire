@@ -7,12 +7,14 @@ ctx.screen.getHeight = function() return 640 end
 
 local Logic = ctx.loadPlugin("mahjonglogic")
 local Board = ctx.loadPlugin("mahjongboard")
+local MahjongUI = ctx.loadPlugin("mahjongui")
 local HudBar = ctx.loadPlugin("hudbar")
 local Help = ctx.loadPlugin("mahjonghelp")
 local Settings = ctx.loadPlugin("mahjongsettings")
 local StatsWidget = ctx.loadPlugin("mahjongstatswidget")
 local Picker = ctx.loadPlugin("mahjonglayoutselect")
 local WinSummary = ctx.loadPlugin("mahjongwinsummary")
+local Pause = ctx.loadPlugin("mahjongpause")
 local Main = ctx.loadPlugin("main")
 
 local failures = 0
@@ -155,9 +157,10 @@ pw_hud:setStats(0, 0, 1870)
 expect(pw_hud._value_widgets.score.text == "1870"
         and pw_hud._value_widgets.score.truncate_with_ellipsis == false,
     "PW12 HUD keeps the complete four-digit score without ellipsis")
-expect(pw_hud._value_widgets.score.face.size <= 24
-        and pw_hud._label_widgets.score.face.size <= 18,
-    "PW12 HUD fits score and label typography below the high-DPI default")
+expect(pw_hud._value_widgets.score.face.orig_size == 16
+        and pw_hud._value_widgets.score.face.size == 32
+        and pw_hud._label_widgets.score.face.orig_size == 10,
+    "PW12 HUD requests raw font sizes (scaled once, not squared)")
 for _, key in ipairs({ "pairs", "free", "score" }) do
     expect(pw_hud._value_widgets[key].max_width == pw_hud._value_specs[key].max_width,
         "PW12 HUD " .. key .. " value keeps an explicit chip slot")
@@ -188,8 +191,8 @@ expect(pw_summary._content_w + 2 * pw_summary._panel_padding + 2 * pw_summary._b
         <= pw_summary._max_panel_w,
     "PW12 win summary card reserves a hard in-canvas width")
 expect(pw_summary._headline_widget.max_width <= pw_summary._content_w
-        and pw_summary._headline_widget.face.size <= 28,
-    "PW12 win summary headline is bounded and not DPI-enlarged")
+        and pw_summary._headline_widget.face.orig_size <= 20,
+    "PW12 win summary headline is bounded and never DPI-enlarged")
 expect(pw_summary._content_w < pw_summary._max_panel_w,
     "PW12 win summary headline does not force a full-width result card")
 expect(pw_summary._row_slots.value < pw_summary._max_panel_w / 2,
@@ -198,14 +201,32 @@ local pw_summary_row = pw_summary._row_group[3]
 expect(pw_summary_row[6].max_width <= pw_summary._row_slots.value,
     "PW12 win summary record markers cannot widen a result row")
 
+-- Font sizes are raw: KOReader's Font:getFace applies Screen:scaleBySize()
+-- itself. These cover the direct-getFace call sites (which do not go through
+-- fitTextFace) and font sizes derived from a scaled layout dimension.
+local pw_pause = Pause:new{}
+expect(pw_pause._title_widget.face.orig_size == 20
+        and pw_pause._title_widget.face.size == 40
+        and pw_pause._body_widget.face.orig_size == 16,
+    "pause card requests raw title/body faces (scaled exactly once)")
+local pw_settings = Settings:new{}
+expect(pw_settings._rows.hints.text_font_size
+        == MahjongUI.scaledToRaw(math.floor(pw_settings._rows.hints.height * 0.6)),
+    "settings buttons derive a raw face from the scaled control height")
+expect(MahjongUI.scaledToRaw(40) == 20 and MahjongUI.scaledToRaw(1) == 1,
+    "scaledToRaw inverts the screen scale for layout-derived font sizes")
+
 local pw_game = Main:new()
 pw_game.board = Logic.newGame("turtle", 12)
 pw_game:buildUILayout()
-expect(pw_game.hint_counter_badge.face.size <= 18
-        and pw_game.shuffle_counter_badge.face.size <= 18
+expect(pw_game.hint_counter_badge._counter_preferred_size == 12
+        and pw_game.shuffle_counter_badge._counter_preferred_size == 12
+        and pw_game.hint_counter_badge.face.orig_size <= 12
+        and pw_game.hint_counter_badge.face.orig_size
+            >= pw_game.hint_counter_badge._counter_minimum_size
         and pw_game.hint_counter_badge.height <= 24
         and pw_game.shuffle_counter_badge.height <= 24,
-    "PW12 toolbar counters stay compact beside the action icons")
+    "PW12 toolbar counters request a raw face inside a compact slot")
 pw_game.hints_used = 12
 pw_game.shuffles_used = 1234
 pw_game:updateStatus()
@@ -213,8 +234,8 @@ ctx.runScheduled(2) -- drain the chrome settle before the shared picker flow
 ctx.runScheduled(2)
 expect(pw_game.hint_counter_badge.text == "12"
         and pw_game.shuffle_counter_badge.text == "1234"
-        and pw_game.hint_counter_badge.face.size <= 18
-        and pw_game.shuffle_counter_badge.face.size <= 18,
+        and pw_game.hint_counter_badge.face.orig_size <= 12
+        and pw_game.shuffle_counter_badge.face.orig_size <= 12,
     "PW12 toolbar counters refit live multi-digit values")
 
 -- Kindle Touch-sized canvas: retain the larger native counter face while the
@@ -227,9 +248,12 @@ local touch_game = Main:new()
 touch_game.board = Logic.newGame("turtle", 12)
 touch_game:buildUILayout()
 local touch_badge_width = touch_game.hint_counter_badge.width
-expect(touch_game.hint_counter_badge.face.size == 24
-        and touch_game.shuffle_counter_badge.face.size == 24,
-    "Kindle Touch keeps its readable native counter face")
+expect(touch_game.hint_counter_badge._counter_preferred_size == 12
+        and touch_game.hint_counter_badge.face.orig_size <= 12
+        and touch_game.hint_counter_badge.face.orig_size
+            >= touch_game.hint_counter_badge._counter_minimum_size
+        and touch_game.shuffle_counter_badge.face.orig_size <= 12,
+    "Kindle Touch requests a readable native counter face")
 touch_game.hint_counter_badge:setCounterText("12")
 touch_game.shuffle_counter_badge:setCounterText("12")
 expect(touch_game.hint_counter_badge.width == touch_badge_width
@@ -259,8 +283,8 @@ if kindle_card then
     expect(kindle_badge_row[1].width == 32 and kindle_badge_row[3].face.size == 28,
         "Kindle picker retains the established played badge metrics")
     expect(kindle_picker._help_btn.text_font_size
-            == math.floor(kindle_picker._close_btn.width * 0.45),
-        "Kindle picker retains the established help glyph proportion")
+            == MahjongUI.scaledToRaw(math.floor(kindle_picker._close_btn.width * 0.45)),
+        "Kindle picker keeps the established help glyph proportion")
 end
 
 -- Fold-like high-DPI canvas: scaleBySize is intentionally much larger than
@@ -276,9 +300,9 @@ local fold_hud = HudBar:new{
     right_icon = "mahjong/close",
     right_icon_tap_callback = function() end,
 }
-expect(fold_hud._chip_layouts[1][3].face.size <= 36
-        and fold_hud._chip_layouts[1][5].face.size <= 24,
-    "Fold HUD keeps stat text compact and centered beside its icons")
+expect(fold_hud._chip_layouts[1][3].face.orig_size == 16
+        and fold_hud._chip_layouts[1][5].face.orig_size == 10,
+    "Fold HUD keeps stat text in raw sizes beside its icons")
 local fold_picker = Picker:new{
     wins_by_layout = { bridge = 0 },
     highscores_by_layout = { bridge = 120 },
@@ -296,13 +320,13 @@ if fold_card then
     local fold_name = fold_content[4]
     expect(fold_picker._help_btn.text_font_size <= 40,
         "Fold-sized picker keeps the help question mark compact")
-    expect(fold_name.face.size <= 32
+    expect(fold_name.face.orig_size == 16
             and fold_name.forced_height > math.floor(fold_card.h * 0.14)
             and fold_name.forced_height <= math.floor(fold_card.h * 0.20),
         "Fold-sized picker keeps layout captions compact despite high DPI")
     expect(fold_badge_row[1].width <= 24,
         "Fold-sized picker keeps the played badge icon compact")
-    expect(fold_badge_row[3].face.size <= 24,
+    expect(fold_badge_row[3].face.orig_size <= 14,
         "Fold-sized picker keeps the played badge count compact")
     local fold_thumb_dimen = fold_thumb[1].dimen
     expect(fold_badge:getSize().w < fold_thumb_dimen.w * 0.25
@@ -346,6 +370,35 @@ expect(mj.full_width == 640 and mj.full_height == 360,
     "rotating the device refreshes the game dimensions")
 expect(mj.board_view.width == 640 and mj.status_bar.full_width == 640,
     "rotated board and HUD use the refreshed width")
+
+-- The shared mock's TextWidget reports a zero size, so every fitTextFace call
+-- above keeps its preferred face; those assertions cover the *requested* raw
+-- sizes. This scoped stub measures text so the shrink loop itself is exercised
+-- (it is what protects every bounded slot on a real device).
+local textwidget = require("ui/widget/textwidget")
+local real_textwidget_new = textwidget.new
+textwidget.new = function(_, o)
+    o = o or {}
+    o.getSize = function(self)
+        local face = self.face or {}
+        local size = face.size or 10
+        return {
+            w = math.floor(#(self.text or "") * size * 0.6),
+            h = math.floor(size * 1.25),
+        }
+    end
+    o.free = function() end
+    return o
+end
+local long_face, long_size = MahjongUI.fitTextFace(string.rep("M", 20),
+    "smallinfofont", 20, 8, 200, 40)
+local short_face, short_size = MahjongUI.fitTextFace("1",
+    "smallinfofont", 20, 8, 200, 40)
+textwidget.new = real_textwidget_new
+expect(long_size < 20 and long_size >= 8 and long_face.orig_size == long_size,
+    "fitTextFace shrinks a long value to its slot (got " .. tostring(long_size) .. ")")
+expect(short_size == 20 and short_face.orig_size == 20,
+    "fitTextFace keeps the preferred face when the text fits")
 
 if failures == 0 then
     print("\nALL RESPONSIVE LAYOUT CHECKS PASSED")

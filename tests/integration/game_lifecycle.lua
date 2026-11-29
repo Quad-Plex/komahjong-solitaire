@@ -1,7 +1,7 @@
 -- US-01/02 shell: _meta.lua, main.lua class, menu entry, dispatcher action,
 -- and the full-screen shell flows (startGame, New Game, exit). The board widget
--- itself is exercised in us06_board.lua; here we verify the plugin shell
--- structure and control flow against the current implementation.
+-- itself is exercised in tests/widget/board_geometry.lua; here we verify the
+-- plugin shell structure and control flow against the current implementation.
 
 local mock = require("mock")
 local fixtures = require("support.fixtures")
@@ -91,6 +91,89 @@ for _, e in ipairs(ctx.window_stack) do
     if e.widget == mj then on_stack = on_stack + 1 end
 end
 expect(on_stack == 1, "widget still on the stack exactly once after re-launch")
+
+-- ---- Overlay lifecycle ----------------------------------------------------
+
+local um = require("ui/uimanager")
+local function countNamed(name, parent)
+    local n = 0
+    for _, e in ipairs(ctx.window_stack) do
+        local w = e.widget
+        if w and w.name == name and (not parent or w.parent == parent) then n = n + 1 end
+    end
+    return n
+end
+
+-- A dispatcher re-launch while the picker is up must reuse it, not stack a
+-- second opaque picker (the orphan used to survive the game's exit).
+local saved_game = ctx.settings_store.game
+ctx.settings_store.game = nil -- force the first-launch (picker) path
+local mj_dup = Mahjong:new()
+mj_dup:startGame()
+expect(countNamed("mahjonglayoutselect", mj_dup) == 1, "first launch shows one picker")
+mj_dup:onMahjongStart()
+expect(countNamed("mahjonglayoutselect", mj_dup) == 1,
+    "a dispatcher relaunch never stacks a second picker")
+ctx.settings_store.game = saved_game
+
+-- A floating card must not outlive a restart (it used to be stranded over the
+-- new game / the file manager because it was never tracked).
+local mj_aux = Mahjong:new()
+mj_aux.board = Logic.newGame("turtle", 7)
+mj_aux.layout = "turtle"
+mj_aux:buildUILayout()
+um:show(mj_aux)
+mj_aux:openSettings()
+expect(countNamed("mahjongsettings", mj_aux) == 1 and mj_aux._settings_dlg ~= nil,
+    "settings card is tracked while it is open")
+mj_aux:onMahjongStart()
+expect(countNamed("mahjongsettings", mj_aux) == 0 and mj_aux._settings_dlg == nil,
+    "a dispatcher restart closes an open settings card")
+-- A second gear tap must not stack a duplicate card either.
+mj_aux:openSettings()
+mj_aux:openSettings()
+expect(countNamed("mahjongsettings", mj_aux) == 1, "opening settings twice keeps one card")
+local settings_card = mj_aux._settings_dlg
+if settings_card then settings_card:cancel() end
+expect(mj_aux._settings_dlg == nil and countNamed("mahjongsettings", mj_aux) == 0,
+    "closing the settings card clears the owner's tracked reference")
+
+-- A framework-driven close (no Save/Cancel) must restore what openSettings
+-- paused: the owner reference, the clock and Awake.
+mj_aux:openSettings()
+local framework_card = mj_aux._settings_dlg
+expect(framework_card ~= nil and mj_aux._timer_running == false,
+    "settings pauses the clock while it is up")
+um:close(framework_card)
+expect(mj_aux._settings_dlg == nil and mj_aux._timer_running == true,
+    "a framework close of settings resumes the clock and clears the reference")
+
+-- The Home-key exit confirmation is an overlay too: a dispatcher restart must
+-- dismiss it, or its ok_callback would close the freshly-restarted game.
+local function isOnStack(widget)
+    for _, e in ipairs(ctx.window_stack) do
+        if e.widget == widget then return true end
+    end
+    return false
+end
+mj_aux:showExitConfirmation()
+local exit_card = mj_aux._exit_dialog
+expect(exit_card ~= nil and isOnStack(exit_card),
+    "Home shows the exit confirmation card")
+mj_aux:onMahjongStart()
+expect(mj_aux._exit_dialog == nil and not isOnStack(exit_card),
+    "a dispatcher restart dismisses the exit confirmation")
+
+-- A picker left over a running game must not survive a relaunch (it used to
+-- end up stacked under the restored game and reappear after exit).
+mj:showLayoutPicker()
+expect(countNamed("mahjonglayoutselect", mj) == 1,
+    "New Game shows the picker over the running game")
+mj:onMahjongStart()
+expect(countNamed("mahjonglayoutselect", mj) == 0,
+    "a relaunch dismisses a picker left over the running game")
+expect(mj.board ~= nil and Logic.tileCount(mj.board) == 144,
+    "the relaunch restores the running game")
 
 -- ---- New Game ------------------------------------------------------------
 

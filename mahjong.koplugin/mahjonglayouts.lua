@@ -1119,9 +1119,16 @@ local ids = Layouts.layoutIds()
     return true
 end
 
--- Run self-tests when executed directly (`lua mahjonglayouts.lua`) or with
--- `lua mahjonglayouts.lua --selftest`.
-if select("#", ...) == 0 then
+-- Run self-tests only when this file is the executed script (`lua
+-- mahjonglayouts.lua`, optionally with `--selftest`). Requiring this module
+-- (e.g. from mahjonglogic.lua) must not run them.
+local function isDirectRun()
+    local source = (debug.getinfo(1, "S").source or ""):gsub("^@", "")
+    local script = arg and arg[0]
+    if not script or script == "" then return false end
+    return source == script
+end
+if isDirectRun() then
     Layouts.runSelfTests()
 end
 

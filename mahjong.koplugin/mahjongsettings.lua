@@ -74,14 +74,20 @@ local SettingsWidget = InputContainer:extend{
 }
 
 -- A control button: rounded rect, `w` wide, `h` tall. `refresh` re-renders the
--- label when the value changes. The text font is set explicitly (matching the
--- measurement in init) so the value always renders in the same face/size.
+-- label when the value changes. `text_font_size` is a RAW size (Button passes
+-- it straight to Font:getFace, which applies the screen scaling): derive it
+-- from the scaled control height with scaledToRaw so the glyph keeps the same
+-- physical proportion on every canvas instead of being scaled twice.
+local function buttonTextSize(h)
+    return math.max(8, MahjongUI.scaledToRaw(math.floor(h * 0.6)))
+end
+
 local function makeButton(text, w, h, refresh)
     local padding = math.max(1, math.min(Screen:scaleBySize(6), math.floor(h * 0.16)))
     local btn = ButtonWidget:new{
         text = text,
         text_font_face = "cfont",
-        text_font_size = math.max(8, math.min(20, math.floor(h * 0.6))),
+        text_font_size = buttonTextSize(h),
         text_font_bold = true,
         width = w,
         height = h,
@@ -136,9 +142,9 @@ function SettingsWidget:init()
     local compact = MahjongUI.isNarrow(self.full_width) or self.full_height < 700
     local label_gap = math.min(Screen:scaleBySize(12),
         math.max(Screen:scaleBySize(4), math.floor(self.full_height * 0.018)))
-    local label_face = MahjongUI.fitTextFace(
+    local label_face, label_size = MahjongUI.fitTextFace(
         t("settings.deselect_on_empty"), "smallinfofont",
-        Screen:scaleBySize(compact and 13 or 16), Screen:scaleBySize(8),
+        compact and 13 or 16, 8,
         math.max(1, math.floor(self.full_width * 0.42)), Screen:scaleBySize(22))
     local label_color = Blitbuffer.COLOR_DARK_GRAY
 
@@ -166,11 +172,11 @@ function SettingsWidget:init()
 
     -- Toggle-button width: every value button is sized to fit the widest
     -- value on a SINGLE line, so nothing wraps, truncates, or gets cut off
-    -- when a value is changed later. Values are measured in the exact font the
-    -- Button renders them with (cfont 20 bold, see makeButton).
+    -- when a value is changed later. Values are measured in the exact face the
+    -- Button renders them with (buttonTextSize, see makeButton).
     local control_h = math.max(1, math.min(Screen:scaleBySize(32),
         math.floor(self.full_height * 0.06)))
-    local btn_face = Font:getFace("cfont", math.max(8, math.min(20, math.floor(control_h * 0.6))))
+    local btn_face = Font:getFace("cfont", buttonTextSize(control_h))
     local widest_value = 0
     local function considerValue(v)
         local w = measureText(v, btn_face, true)
@@ -217,8 +223,8 @@ function SettingsWidget:init()
     local function row(label, control)
         local label_max_w = stacked and control_w or max_label_w
         local row_label_face = MahjongUI.fitTextFace(
-            label, "smallinfofont", label_face.size or Screen:scaleBySize(16),
-            Screen:scaleBySize(8), label_max_w, Screen:scaleBySize(22))
+            label, "smallinfofont", label_size,
+            8, label_max_w, Screen:scaleBySize(22))
         local label_widget = TextWidget:new{
             text = label, padding = 0, face = row_label_face,
             max_width = label_max_w, truncate_with_ellipsis = true,
@@ -360,8 +366,8 @@ function SettingsWidget:init()
         math.floor(self.full_height * 0.08)))
     local title_max_w = math.max(1, title_row_w - close_size - label_gap)
     local title_face = MahjongUI.fitTextFace(
-        t("settings.title"), "tfont", Screen:scaleBySize(compact and 16 or 20),
-        Screen:scaleBySize(10), title_max_w, close_size)
+        t("settings.title"), "tfont", compact and 16 or 20,
+        10, title_max_w, close_size)
     local title_widget = TextWidget:new{
         text = t("settings.title"),
         padding = 0,
@@ -452,6 +458,16 @@ function SettingsWidget:show()
     UIManager:show(self)
 end
 
+-- Framework-driven close (e.g. a Back key) must also release the owner's
+-- reference to this card. Button paths already clear it via save()/cancel().
+function SettingsWidget:onCloseWidget()
+    -- CloseWidget also fires from save()/cancel(); run the owner hook only for
+    -- a framework-driven close so the timer/Awake resume exactly once.
+    if self._closed then return end
+    self._closed = true
+    if self.onClose then self.onClose() end
+end
+
 -- The panel must be refreshed to the screen when the dialog is shown. show()
 -- calls setDirty(self, nil), which flags us for repaint but enqueues NO
 -- refresh; if the settings gear's own tap left a small "fast" refresh in the
@@ -469,6 +485,8 @@ end
 
 -- Writes the changes to the parent's LuaSettings, applies, and closes.
 function SettingsWidget:save()
+    if self._closed then return end
+    self._closed = true
     local p = self.parent
     if p and p.setSetting then
         p:setSetting("hints", self.changes.hints)
@@ -484,6 +502,8 @@ end
 
 -- Discards the changes and closes (a tap outside the panel or the close X).
 function SettingsWidget:cancel()
+    if self._closed then return end
+    self._closed = true
     if self.onCancel then self.onCancel() end
     UIManager:close(self, "ui", self._panel_geom)
 end
