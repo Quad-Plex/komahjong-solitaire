@@ -110,8 +110,8 @@ local HINT_PULSE_STEP_SECONDS = 0.5
 local HINT_PULSE_TICKS = 6
 
 -- Settings keys (persisted via LuaSettings in the KOReader settings dir).
--- Chain/combo scoring is always enabled. layout: the last-chosen layout id (US-14);
--- "turtle" today, US-15/16 add "spider"/"bridge".
+-- Chain/combo scoring is always enabled. layout: the last-chosen layout id (US-14;
+-- "turtle" until the first picker choice).
 -- timer_update: "interval" (repaint the mm:ss on a periodic polling loop,
 -- default) or "move" (only repaint on board interaction, so an idle board
 -- never forces an e-ink refresh). timer_interval: seconds between periodic
@@ -171,19 +171,14 @@ end
 -- badge is created but the button's frame is a plain stub, so it is only
 -- ever sized/painted on the device.
 local function createCountBadge(value)
-    -- This is a corner counter, not a primary toolbar value. A Kindle's
-    -- scaleBySize factor can otherwise make the number taller than the
-    -- button's visual padding and compete with the icon.
-    local wide_canvas = Screen:getWidth() >= 900
+    -- This is a corner counter, not a primary toolbar value. The box (24/48
+    -- here) is a deliberately fixed pixel cap so the badge stays a small corner
+    -- mark on high-DPI screens; the face is a raw size so KOReader scales it
+    -- once, and fitTextFace shrinks it to fit the fixed box.
     local badge_height = math.min(Screen:scaleBySize(16), 24)
-    -- Keep the PW12 result compact, but do not throw away the larger native
-    -- Kindle Touch face. The width reserves two digits at the chosen face so
-    -- a counter changing from 1 to 12 never changes its visual footprint.
-    local preferred_size = wide_canvas
-        and math.min(Screen:scaleBySize(12), 18)
-        or Screen:scaleBySize(12)
+    local preferred_size = 12
     local badge_width = math.min(math.max(Screen:scaleBySize(18), preferred_size * 2), 48)
-    local minimum_size = math.min(Screen:scaleBySize(8), preferred_size)
+    local minimum_size = math.min(8, preferred_size)
     local badge = TextWidget:new{
         text = tostring(value),
         -- Reserve a stable slot; changing TextWidget text frees its cached
@@ -289,7 +284,7 @@ local function createToolbarButton(icon, label, w, h, cb, hold_cb, hold_release_
     else
         local label_max_w = math.max(1, w - 2 * pad)
         local label_face = MahjongUI.fitTextFace(
-            label, "smallinfofont", Screen:scaleBySize(11), Screen:scaleBySize(8),
+            label, "smallinfofont", 11, 8,
             label_max_w, math.max(1, math.floor(h * 0.5)))
         local label_widget = TextWidget:new{
             text = label,
@@ -392,7 +387,11 @@ local Mahjong = FrameContainer:extend{
     layout = "turtle", -- current layout id (US-14); saved with the game state
     _picker_dlg = nil, -- the layout picker while it is up (US-14)
     _help_dlg = nil, -- gameplay help above the layout picker
+    _settings_dlg = nil, -- the floating settings card while it is up
+    _stats_dlg = nil, -- the floating stats card while it is up
+    _win_dlg = nil, -- the floating win-summary card while it is up
     _suspend_paused_timer = false, -- timer was running when KOReader suspended
+    _closing = false, -- true while onCloseWidget tears the game down
     _timer_defaults = SETTINGS_DEFAULTS,
     _timer_min_interval = MIN_TIMER_INTERVAL,
 }
@@ -575,6 +574,23 @@ end
 function Mahjong:startGame()
     self._win_dialog_pending = false
     self._render_transition_token = self._render_transition_token + 1
+    -- A pending dead-board candidate search belongs to the board being
+    -- replaced; never let it commit into the restored/fresh board.
+    self:_cancelShuffleSearch()
+    -- Any floating card from the previous session is stale now; a relaunch must
+    -- not leave it on top of the picker or the file manager.
+    self:_closeAuxDialogs()
+    -- A picker left up by an earlier launch belongs to the view being
+    -- replaced: drop it so it cannot linger under the restored game (or stack
+    -- a second one when the fresh-launch path shows the picker again).
+    if self._picker_dlg then
+        local dlg = self._picker_dlg
+        self._picker_dlg = nil
+        -- A relaunch repaints the whole canvas anyway (the restored game is
+        -- shown with a "ui" refresh); keep the close explicit so e-ink does
+        -- not retain the picker.
+        UIManager:close(dlg, "full")
+    end
     if isWidgetShown(self) then
         UIManager:close(self)
     end
@@ -640,6 +656,14 @@ function Mahjong:showLayoutPicker()
     -- to the picker would abandon a tainted solve and farm its partial score).
     -- Win/dead-board dialogs only reach this after the solve is over.
     if self._auto_solve_active then return end
+    -- Only one picker at a time: a dispatcher gesture can fire MahjongStart
+    -- while the picker is already up, and stacking a second opaque picker
+    -- leaves an orphan over the game (and over the file manager after exit).
+    local existing = self._picker_dlg
+    if existing then
+        if isWidgetShown(existing) then return end
+        self._picker_dlg = nil -- stale reference, rebuild below
+    end
     self._render_transition_token = self._render_transition_token + 1
     self._win_dialog_pending = false
     self._no_moves_pending = false
@@ -736,9 +760,10 @@ function Mahjong:showHelp()
         cover_region = picker and picker._page_footer_region,
         onClose = function()
             self._help_dlg = nil
-            if self._picker_dlg == picker and picker then
+            if picker and self._picker_dlg == picker and isWidgetShown(picker) then
                 picker:setPageButtonsVisible(true)
-            elseif self.board and not MahjongLogic.isWin(self.board)
+            elseif not self._closing and isWidgetShown(self) and self.board
+                    and not MahjongLogic.isWin(self.board)
                     and not self._no_moves_pending and not self._auto_solve_active then
                 Awake.acquire(self)
             end
@@ -753,6 +778,10 @@ function Mahjong:startGameWithLayout(id)
     self._win_dialog_pending = false
     self._no_moves_pending = false
     self._render_transition_token = self._render_transition_token + 1
+    -- The old board (and any dead-board candidate search over it) is being
+    -- replaced. Invalidate the search so a stale candidate cannot be merged
+    -- into the new board.
+    self:_cancelShuffleSearch()
     -- Drop the picker first; its onClose hook would otherwise resume the
     -- timer for the OLD board, which we're about to replace. "full" so the
     -- close enqueues a real refresh (a bare close leaves the e-ink stale;
@@ -931,12 +960,48 @@ function Mahjong:updateTimerText() return Timer.updateText(self) end
 function Mahjong:refreshTimerDisplay() return Timer.refreshDisplay(self) end
 function Mahjong:updateTimerDisplay() return Timer.updateDisplay(self) end
 
+-- Auxiliary overlays ---------------------------------------------------------
+--
+-- The floating cards (help / settings / stats / win summary) and the Home-key
+-- exit confirmation are separate window-level widgets. They are tracked here so
+-- a game restart or close can never strand one over the file manager or the
+-- layout picker (a dispatcher gesture can relaunch Mahjong while any of them is
+-- up). The dead-board/reshuffle ConfirmBoxes are self-managed by their own
+-- pending tokens and are not listed here.
+function Mahjong:_closeAuxDialogs()
+    local closed = false
+    local function close(field)
+        local dlg = self[field]
+        if not dlg then return end
+        self[field] = nil
+        UIManager:close(dlg)
+        closed = true
+    end
+    close("_help_dlg")
+    close("_settings_dlg")
+    close("_stats_dlg")
+    close("_win_dlg")
+    close("_exit_dialog")
+    if closed then
+        -- The uncovered window(s) were flagged dirty by close(); enqueue one
+        -- refresh for the area so the cards do not linger on e-ink.
+        if isWidgetShown(self) then
+            UIManager:setDirty(self, "ui", self.dimensions)
+        else
+            UIManager:setDirty(nil, "ui")
+        end
+    end
+end
+
 -- Settings dialog (US-10) ---------------------------------------------------
 
 function Mahjong:openSettings()
     -- US-33: the settings gear is dead while the auto-solver runs (the solver
     -- would keep moving tiles behind the floating panel otherwise).
     if self._auto_solve_active or self._win_dialog_pending or self._no_moves_pending then return end
+    -- One settings card at a time; a second gear tap (or a dispatcher relaunch)
+    -- must not stack a duplicate panel that the owner cannot close.
+    if self._settings_dlg then return end
     -- Freeze the clock and stop the polling loop while the dialog is up: the
     -- settings dialog floats over the game now, and a periodic full-screen
     -- refresh (US-11 "interval" mode) would flash every tick behind the panel.
@@ -944,12 +1009,24 @@ function Mahjong:openSettings()
     local picker_was_open = self._picker_dlg ~= nil
     self:stopTimer()
     if not picker_was_open then Awake.release(self) end
+    -- A close that bypasses save/cancel (framework Back) must restore the same
+    -- state cancel() does: clear the owner reference and, when no opaque picker
+    -- is below, re-acquire Awake and resume the clock.
+    local function resumeAfterSettings()
+        self._settings_dlg = nil
+        if not picker_was_open then
+            Awake.acquire(self)
+            self:startTimer()
+            self:updateTimerDisplay()
+        end
+    end
     local dlg = SettingsWidget:new{
         full_width = self.full_width,
         full_height = self.full_height,
         parent = self,
         settings_defaults = SETTINGS_DEFAULTS,
         onApply = function(changes)
+            self._settings_dlg = nil
             local language_changed = changes.language ~= I18n.getLanguage()
             if language_changed then
                 self:setLanguage(changes.language)
@@ -977,14 +1054,12 @@ function Mahjong:openSettings()
             end
             self:updateTimerDisplay()
         end,
-        onCancel = function()
-            if not picker_was_open then
-                Awake.acquire(self)
-                self:startTimer()
-                self:updateTimerDisplay()
-            end
-        end,
+        onCancel = resumeAfterSettings,
+        -- Framework-driven close (e.g. a Back key) bypasses save/cancel; the
+        -- widget calls this only when neither of those ran.
+        onClose = resumeAfterSettings,
     }
+    self._settings_dlg = dlg
     dlg:show()
 end
 
@@ -994,6 +1069,7 @@ function Mahjong:openStats()
     -- US-33: the stats card is dead while the auto-solver runs (same reason as
     -- openSettings: the solver must not keep moving tiles behind the panel).
     if self._auto_solve_active or self._win_dialog_pending or self._no_moves_pending then return end
+    if self._stats_dlg then return end
     -- Freeze the clock and stop the polling loop while the card is up (the
     -- same reason openSettings does): a periodic full-screen refresh (US-11
     -- "interval" mode) would flash every tick behind the panel. Any close
@@ -1012,6 +1088,7 @@ function Mahjong:openStats()
         -- (no layout is selected on first launch / the Play-again path).
         show_map = self.board ~= nil and not MahjongLogic.isWin(self.board),
         onClose = function()
+            self._stats_dlg = nil
             if not picker_was_open then
                 Awake.acquire(self)
                 self:startTimer()
@@ -1019,6 +1096,7 @@ function Mahjong:openStats()
             end
         end,
     }
+    self._stats_dlg = dlg
     dlg:show()
 end
 
@@ -1095,7 +1173,7 @@ function Mahjong:buildUILayout()
     -- Probe the hint-label height so the toolbar row reserves room for it.
     local label_max_w = math.max(1, toolbar_btn_w - 2 * Screen:scaleBySize(6))
     local label_face = MahjongUI.fitTextFace(
-        "New Game", "smallinfofont", Screen:scaleBySize(11), Screen:scaleBySize(8),
+        "New Game", "smallinfofont", 11, 8,
         label_max_w, math.max(1, math.floor(toolbar_btn_h * 0.5)))
     local label_probe = TextWidget:new{
         text = "New Game",
@@ -1124,8 +1202,8 @@ function Mahjong:buildUILayout()
         Screen:scaleBySize(compact_toolbar and 40 or 48),
         math.floor(self.full_height * 0.065)))
     local flash_face = MahjongUI.fitTextFace(
-        "Ag", "smallinfofont", Screen:scaleBySize(compact_toolbar and 16 or 20),
-        Screen:scaleBySize(9), self.full_width - 2 * band_edge_pad,
+        "Ag", "smallinfofont", compact_toolbar and 16 or 20,
+        9, self.full_width - 2 * band_edge_pad,
         math.max(1, flash_max_h - flash_pad_top - flash_pad_bottom))
     local flash_probe = TextWidget:new{
         text = "Ag",
@@ -1414,6 +1492,11 @@ function Mahjong:_handleTileTap(x, y, layer)
     if self._auto_solve_active then
         return
     end
+    -- The dead-board candidate search owns the board until it commits; a tap
+    -- mid-search would mutate the board the candidates were copied from.
+    if self._shuffle_active then
+        return
+    end
     -- US-34: the hint is persistent, so any tile tap dismisses it (the player
     -- is now acting; a tap on empty/blocked space clears it too — re-hinting
     -- is one press away). US-47: the dismissal is folded into THIS tap's own
@@ -1624,13 +1707,13 @@ function Mahjong:_showDeadBoardDialog()
     local has_undo = self.history and #self.history > 0
     local opts = {
         text = t("game.no_moves_dead"),
-         ok_text = t("toolbar.play_again"),
-         ok_callback = function()
-             self:startGameWithLayout(self.layout)
-         end,
-         cancel_text = t("toolbar.select_layout"),
-         cancel_callback = function()
-             self:showLayoutPicker()
+        ok_text = t("toolbar.play_again"),
+        ok_callback = function()
+            self:startGameWithLayout(self.layout)
+        end,
+        cancel_text = t("toolbar.select_layout"),
+        cancel_callback = function()
+            self:showLayoutPicker()
         end,
     }
     if has_undo then
@@ -1638,9 +1721,9 @@ function Mahjong:_showDeadBoardDialog()
             {
                 text = t("toolbar.undo"),
                 callback = function()
-                     self:undo()
-                     Awake.acquire(self)
-                     self:startTimer()
+                    self:undo()
+                    Awake.acquire(self)
+                    self:startTimer()
                     self:updateTimerDisplay()
                 end,
             },
@@ -1805,7 +1888,7 @@ function Mahjong:showWinDialog()
     local layout_best_combo = self.stats.layout_best_combos[layout]
     local score_is_new_best = new_best_score or new_layout_score
     local time_is_new_best = new_best_time or new_layout_time
-    local value_face = Font:getFace("cfont", Screen:scaleBySize(20))
+    local value_face = Font:getFace("cfont", 20)
 
     -- Builds the trophy+old-best marker widget for a row that did not beat the
     -- record: "(", a trophy icon, the best figure, ")" — bold/parenthesized to
@@ -1865,7 +1948,7 @@ function Mahjong:showWinDialog()
     local combo_marker, combo_marker_widget = marker_for(new_best_combo, new_layout_combo, combo_best_str)
 
     local win_rows = {
-        { label = t("game.layout"),         value = t("layout." .. layout) },
+        { label = t("game.layout"),         value = MahjongUI.layoutLabel(layout) },
         { label = t("hud.score"),           value = tostring(self.score),
           marker = score_marker, marker_widget = score_marker_widget },
         { label = t("game.time"),           value = MahjongLogic.formatElapsed(elapsed),
@@ -1888,18 +1971,26 @@ function Mahjong:showWinDialog()
     -- card itself is centered in the window (a stock ConfirmBox centers a wide
     -- headline text area, leaving the narrow label/value rows hugging the left
     -- edge). A tap outside the buttons is consumed, so only Close exits.
-    UIManager:show(WinSummary:new{
-         full_width = self.full_width,
-         full_height = self.full_height,
-         parent = self,
+    local dlg
+    dlg = WinSummary:new{
+        full_width = self.full_width,
+        full_height = self.full_height,
+        parent = self,
         text = headline,
         win_rows = win_rows,
-         ok_text = t("toolbar.play_again"),
-         cancel_text = t("toolbar.select_layout"),
-         -- Keep the winning map selected for the quick replay action.
-         ok_callback = function() self:startGameWithLayout(self.layout) end,
-         cancel_callback = function() self:showLayoutPicker() end,
-    })
+        ok_text = t("toolbar.play_again"),
+        cancel_text = t("toolbar.select_layout"),
+        -- Keep the winning map selected for the quick replay action.
+        ok_callback = function() self:startGameWithLayout(self.layout) end,
+        cancel_callback = function() self:showLayoutPicker() end,
+        -- Track the card so a restart/close can dismiss it instead of
+        -- stranding a covers_fullscreen window over the next screen.
+        onClose = function()
+            if self._win_dlg == dlg then self._win_dlg = nil end
+        end,
+    }
+    self._win_dlg = dlg
+    UIManager:show(dlg)
 end
 
 -- US-08: Undo, hint, and shuffle ---------------------------------------------
@@ -1908,6 +1999,8 @@ function Mahjong:_undo()
     -- US-33: Undo is dead while the auto-solver runs (the solve must run to
     -- completion; an undo mid-solve could un-solve a tile and keep its score).
     if self._auto_solve_active then return end
+    -- A candidate search holds the board snapshot; do not mutate underneath it.
+    if self._shuffle_active then return end
     local move = table.remove(self.history)
     if not move then return end
 
@@ -2021,6 +2114,8 @@ function Mahjong:_showHint()
     -- US-33: the Hint button is dead while the auto-solver runs (a hint would
     -- be redundant — the solver highlights pairs as it plays).
     if self._auto_solve_active then return end
+    -- The board is owned by the candidate search until it commits.
+    if self._shuffle_active then return end
     if not self:getSetting("hints", SETTINGS_DEFAULTS.hints) then return end
     local board_view = self.board_view
     -- US-20: a hint session runs from the first hint after a pair was cleared
@@ -2108,6 +2203,15 @@ function Mahjong:_shuffleBestDeadBoard(attempts, charge)
     self._shuffle_active = true
     self._shuffle_token = self._shuffle_token + 1
     local token = self._shuffle_token
+    -- The candidate loop yields to the UI loop between candidates, so the board
+    -- can be replaced (New Game through the dispatcher, a restored game, …)
+    -- while it runs. Bind the search to the board it started on: committing a
+    -- snapshot into a different board would merge the old layout's keys into the
+    -- new one and corrupt the save.
+    -- Board-mutating input (taps/undo/hint/auto-solve arm) is ignored while
+    -- this flag is set. Read-only overlays (pause/settings/stats/exit) stay
+    -- reachable: the search is bounded and finish() only repaints.
+    local board = self.board
     local best_board, best_moves = nil, -1
     local candidate = 0
 
@@ -2117,9 +2221,23 @@ function Mahjong:_shuffleBestDeadBoard(attempts, charge)
         return copy
     end
 
+    local current = function()
+        return self._shuffle_token == token and self._shuffle_active
+    end
+
+    -- Abandons the search when the board was replaced under it. The owner also
+    -- cancels explicitly on new game/close, but a direct board swap must never
+    -- leave `_shuffle_active` stuck (which would block input) or commit into
+    -- the replacement.
+    local abandoned = function()
+        if self.board == board then return false end
+        self._shuffle_active = false
+        return true
+    end
+
     local finish
     finish = function()
-        if self._shuffle_token ~= token or not self._shuffle_active then return end
+        if not current() or abandoned() then return end
         self._shuffle_active = false
         if best_board then
             for key, kind in pairs(best_board) do self.board[key] = kind end
@@ -2152,7 +2270,7 @@ function Mahjong:_shuffleBestDeadBoard(attempts, charge)
 
     local evaluate
     evaluate = function()
-        if self._shuffle_token ~= token or not self._shuffle_active then return end
+        if not current() or abandoned() then return end
         candidate = candidate + 1
         local shuffled = copy_board(self.board)
         MahjongLogic.shuffleBoard(shuffled)
@@ -2168,6 +2286,14 @@ function Mahjong:_shuffleBestDeadBoard(attempts, charge)
         end
     end
     UIManager:scheduleIn(DEAD_BOARD_SHUFFLE_STEP_SECONDS, evaluate)
+end
+
+-- Invalidates an in-flight dead-board candidate search. Called whenever the
+-- board is replaced (new game / restore / close) so a stale candidate can never
+-- be committed into a different board.
+function Mahjong:_cancelShuffleSearch()
+    self._shuffle_token = (self._shuffle_token or 0) + 1
+    self._shuffle_active = false
 end
 
 function Mahjong:_shuffleBoard(force, attempts, charge, optimize_dead_board)
@@ -2275,6 +2401,8 @@ function Mahjong:armAutoSolve()
     -- US-33: a second hold during a running solve is ignored (it would only
     -- clobber the "Auto-solving…" flash with a stale keep-holding message).
     if self._auto_solve_active then return end
+    -- Do not arm the solver over a board the shuffle search is still choosing.
+    if self._shuffle_active then return end
     if not self:getSetting("hints", SETTINGS_DEFAULTS.hints) then return end
     if MahjongLogic.isWin(self.board) then return end
     local token = self._auto_solve_token + 1
@@ -2543,14 +2671,14 @@ function Mahjong:shuffleBoard(...) return Gameplay.shuffleBoard(self, ...) end
 function Mahjong:scheduleDeadBoardDialog(...) return Transitions.scheduleDeadBoardDialog(self, ...) end
 
 function Mahjong:onCloseWidget()
+    self._closing = true
     self._suspend_paused_timer = false
     self._win_dialog_pending = false
     self._no_moves_pending = false
     self._render_transition_token = self._render_transition_token + 1
     -- Invalidate any pending dead-board candidate callbacks before releasing
     -- the board; scheduled UI work must never mutate a closed game.
-    self._shuffle_token = self._shuffle_token + 1
-    self._shuffle_active = false
+    self:_cancelShuffleSearch()
     -- US-19: cancel a pending long-press arm / running solve (bumps the token
     -- so no stale step can fire into a closed widget).
     self:stopAutoSolve()
@@ -2569,6 +2697,9 @@ function Mahjong:onCloseWidget()
         self._picker_dlg = nil
         UIManager:close(dlg)
     end
+    -- Any help / settings / stats / win-summary card still up must not outlive
+    -- the game window (it would float over the file manager).
+    self:_closeAuxDialogs()
     self:saveGameState()
     self:saveStats()
     self:stopTimer()
@@ -2577,6 +2708,7 @@ function Mahjong:onCloseWidget()
     self.selected = nil
     self.board_view = nil
     self.board = nil
+    self._closing = false
 end
 
 return Mahjong

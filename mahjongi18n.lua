@@ -114,6 +114,15 @@ function I18n.translate(key, ...)
     return template
 end
 
+-- True when a catalog entry exists for `key` (active language or the English
+-- fallback). Used to distinguish a real translation from the "missing key"
+-- fallback, e.g. layout names of a custom-registered layout.
+function I18n.has(key)
+    local active = CATALOG[language] or CATALOG[DEFAULT_LANGUAGE] or {}
+    local fallback = CATALOG[DEFAULT_LANGUAGE] or {}
+    return (active.strings or {})[key] ~= nil or (fallback.strings or {})[key] ~= nil
+end
+
 I18n.t = I18n.translate
 I18n.catalog = {}
 I18n.languageDefinitions = CATALOG

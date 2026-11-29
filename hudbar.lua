@@ -33,10 +33,6 @@ local QUIT_BG = Blitbuffer.COLOR_LIGHT_GRAY
 local CHIP_BG = Blitbuffer.COLOR_WHITE
 local CHIP_BORDER = Blitbuffer.COLOR_DARK_GRAY
 
-local function isAndroidDevice()
-    return type(Device.isAndroid) == "function" and Device:isAndroid()
-end
-
 local HudBar = FrameContainer:extend{
     name = "hudbar",
     full_width = Screen:getWidth(),
@@ -73,26 +69,17 @@ local function buildChip(icon, label, chip_w, chip_h, compact)
     local label_max_w = compact and 0 or math.max(1, math.floor(inner_w * 0.40))
     local value_max_w = math.max(1, inner_w - icon_size - gap
         - (compact and 0 or gap) - label_max_w)
-    local android = isAndroidDevice()
-    -- Keep high-DPI devices from turning short chip values into oversized
-    -- glyphs. The live-value fitting below then reduces this further when a
-    -- score or counter needs more horizontal room.
-    local value_preferred = math.min(Screen:scaleBySize(compact and 14 or 16), 24)
+    -- Font sizes are RAW (Font:getFace scales them once itself); the chip
+    -- geometry above is in scaled pixels. fitTextFace's max_width/max_height
+    -- are scaled pixels, so an oversized face (high DPI, long value) shrinks
+    -- to the chip instead of overflowing it.
+    local value_preferred = compact and 14 or 16
     -- The fallback is deliberately small: values have ellipsis disabled, so
     -- an unusually large score must shrink rather than leave digits outside
     -- the chip.
     local value_minimum = 1
-    local label_preferred = math.min(Screen:scaleBySize(10), 18)
+    local label_preferred = 10
     local label_minimum = 1
-    if android then
-        -- Android can report a large DPI multiplier without giving the HUD
-        -- proportionally more room. Keep the text readable inside the chip;
-        -- the HorizontalGroup will then center it beside the icon.
-        value_preferred = math.min(value_preferred, math.floor(inner_h * 0.48))
-        value_minimum = math.min(value_minimum, math.floor(inner_h * 0.35))
-        label_preferred = math.min(label_preferred, math.floor(inner_h * 0.32))
-        label_minimum = math.min(label_minimum, math.floor(inner_h * 0.24))
-    end
     local value_face = MahjongUI.fitTextFace(
         "0000", "smallinfofontbold", value_preferred,
         value_minimum, value_max_w, inner_h)
@@ -203,8 +190,8 @@ function HudBar:init()
         self.full_width - 2 * left_w,
         content_w - Screen:scaleBySize(8)))
     local title_face = MahjongUI.fitTextFace(
-        self.title or "", "tfont", Screen:scaleBySize(compact and 16 or 18),
-        Screen:scaleBySize(10), title_max_w, title_row_h)
+        self.title or "", "tfont", compact and 16 or 18,
+        10, title_max_w, title_row_h)
     local title_widget = TextWidget:new{
         text = self.title or "",
         padding = 0,

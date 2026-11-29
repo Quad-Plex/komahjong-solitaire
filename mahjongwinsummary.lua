@@ -29,7 +29,9 @@ local WinSummary = InputContainer:extend{
     cancel_text = nil,
     ok_callback = nil,
     cancel_callback = nil,
+    onClose = nil, -- owner hook: clear its tracked reference
     _done = false,
+    _closed = false,
     _row_group = nil,
     _panel_geom = nil,
 }
@@ -40,14 +42,13 @@ function WinSummary:init()
     self.covers_fullscreen = true
 
     local compact = MahjongUI.isNarrow(self.full_width) or self.full_height < 700
-    -- Kindle screens can report a large scaleBySize factor without providing
-    -- proportionally more room. Keep this card readable instead of allowing
-    -- DPI scaling to turn the headline into a screen-wide widget.
-    local label_preferred = math.min(Screen:scaleBySize(compact and 14 or 18), 24)
-    local value_preferred = math.min(Screen:scaleBySize(compact and 16 or 20), 26)
-    local headline_preferred = math.min(Screen:scaleBySize(compact and 16 or 20), 28)
-    local label_minimum = math.min(Screen:scaleBySize(8), label_preferred)
-    local value_minimum = math.min(Screen:scaleBySize(9), value_preferred)
+    -- Raw font sizes (Font:getFace applies the screen scaling once); the card
+    -- geometry below stays in scaled pixels and bounds these faces.
+    local label_preferred = compact and 14 or 18
+    local value_preferred = compact and 16 or 20
+    local headline_preferred = compact and 16 or 20
+    local label_minimum = 8
+    local value_minimum = 9
     local label_color = Blitbuffer.COLOR_DARK_GRAY
 
     local function measureText(text, face)
@@ -112,7 +113,7 @@ function WinSummary:init()
         math.max(1, math.floor((max_content_w - button_gap) / 2)))
     local btn_h = math.max(1, math.min(Screen:scaleBySize(32),
         math.floor(self.full_height * 0.06)))
-    local button_face_size = math.max(8, math.min(20, math.floor(btn_h * 0.6)))
+    local button_face_size = math.max(8, MahjongUI.scaledToRaw(math.floor(btn_h * 0.6)))
     local primary = ButtonWidget:new{
         text = self.ok_text,
         text_font_face = "cfont",
@@ -160,7 +161,7 @@ function WinSummary:init()
     local fitted_label_face = MahjongUI.fitTextFace(
         longest_label, "smallinfofont", label_preferred, label_minimum,
         label_slot_w, Screen:scaleBySize(24))
-    local fitted_value_face = MahjongUI.fitTextFace(
+    local fitted_value_face, fitted_value_size = MahjongUI.fitTextFace(
         longest_value, "cfont", value_preferred, value_minimum,
         value_slot_w, Screen:scaleBySize(28))
     local fitted_headline_face = MahjongUI.fitTextFace(
@@ -194,7 +195,7 @@ function WinSummary:init()
         -- guard rather than allowing a HorizontalGroup to widen the card.
         local marker_text = r.marker or ""
         local marker_face = MahjongUI.fitTextFace(
-            marker_text, "cfont", fitted_value_face.size or value_preferred,
+            marker_text, "cfont", fitted_value_size or value_preferred,
             value_minimum, marker_slot_w, Screen:scaleBySize(28))
         return TextWidget:new{
             text = marker_text,
@@ -314,6 +315,14 @@ function WinSummary:_finish(ok)
     local cb = ok and self.ok_callback or self.cancel_callback
     if cb then cb() end
     UIManager:close(self, "ui", self._panel_geom)
+end
+
+-- Notifies the owner exactly once, whichever path closed the card (a button,
+-- or the framework closing the window).
+function WinSummary:onCloseWidget()
+    if self._closed then return end
+    self._closed = true
+    if self.onClose then self.onClose() end
 end
 
 return WinSummary

@@ -691,10 +691,16 @@ function MahjongStats.runSelfTests()
     return true
 end
 
--- Run self-tests when executed directly (`lua mahjongstats.lua`) or with
--- `lua mahjongstats.lua --selftest`.
--- luacheck: no unused args
-if select("#", ...) == 0 then
+-- Run self-tests only when this file is the executed script (`lua
+-- mahjongstats.lua`, optionally with `--selftest`). Requiring this module must
+-- not run them.
+local function isDirectRun()
+    local source = (debug.getinfo(1, "S").source or ""):gsub("^@", "")
+    local script = arg and arg[0]
+    if not script or script == "" then return false end
+    return source == script
+end
+if isDirectRun() then
     MahjongStats.runSelfTests()
 end
 

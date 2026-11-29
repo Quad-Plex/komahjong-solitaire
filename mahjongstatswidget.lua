@@ -60,6 +60,13 @@ local StatsWidget = InputContainer:extend{
     _panel_geom = nil, -- absolute screen rect of the floating panel (tap-outside test)
 }
 
+-- Display text for a layout id: the catalog entry when one exists, otherwise
+-- the registry's own name (custom layouts registered by a third party have no
+-- catalog entry; showing "layout.<id>" would leak the key into the UI).
+local function layoutLabel(id)
+    return MahjongUI.layoutLabel(id)
+end
+
 -- The stats record to display: the owner's live record (so a Reset that swaps
 -- in a fresh defaults() table is seen on the next render).
 function StatsWidget:statsRecord()
@@ -91,7 +98,7 @@ local function valueStrings(stats)
             and MahjongLogic.formatElapsed(math.floor((stats.total_time or 0) / won)) or "—"
     local function withLayout(value, layout_id)
         if type(layout_id) == "string" and layout_id ~= "" then
-            return value .. " (" .. t("layout." .. layout_id) .. ")"
+            return value .. " (" .. layoutLabel(layout_id) .. ")"
         end
         return value
     end
@@ -169,13 +176,13 @@ function StatsWidget:init()
     -- midpoint spacing, so a larger responsive gap only wastes card width.
     local col_gap = math.max(1, math.min(Screen:scaleBySize(10), math.floor(self.full_width * 0.02)))
     local label_face = MahjongUI.fitTextFace(
-        t("stats.longest_streak"), "smallinfofont", Screen:scaleBySize(compact and 12 or 16),
-        Screen:scaleBySize(8), math.max(1, math.floor(self.full_width * 0.28)),
+        t("stats.longest_streak"), "smallinfofont", compact and 12 or 16,
+        8, math.max(1, math.floor(self.full_width * 0.28)),
         Screen:scaleBySize(22))
     local label_color = Blitbuffer.COLOR_DARK_GRAY
-    local value_face = MahjongUI.fitTextFace(
-        "0000 (Confounding Cross)", "cfont", Screen:scaleBySize(compact and 14 or 18),
-        Screen:scaleBySize(9), math.max(1, math.floor(self.full_width * 0.42)),
+    local value_face, value_size = MahjongUI.fitTextFace(
+        "0000 (Confounding Cross)", "cfont", compact and 14 or 18,
+        9, math.max(1, math.floor(self.full_width * 0.42)),
         Screen:scaleBySize(24))
 
     local function measureText(text, face, bold)
@@ -214,12 +221,12 @@ function StatsWidget:init()
         local mw = measureText(map_vs[r.key], value_face, true)
         if mw > max_map_value_w then max_map_value_w = mw end
     end
-    local header_face = MahjongUI.fitTextFace(
-        t("stats.global"), "tfont", Screen:scaleBySize(compact and 15 or 18),
-        Screen:scaleBySize(10), math.max(1, math.floor(self.full_width * 0.35)),
+    local header_face, header_size = MahjongUI.fitTextFace(
+        t("stats.global"), "tfont", compact and 15 or 18,
+        10, math.max(1, math.floor(self.full_width * 0.35)),
         Screen:scaleBySize(28))
     local global_header_text = t("stats.global")
-    local map_header_text = t("layout." .. layout_id)
+    local map_header_text = layoutLabel(layout_id)
     local global_column_w = math.max(max_label_w + label_gap + max_global_value_w,
         measureText(global_header_text, header_face, true))
     local map_column_w = math.max(max_label_w + label_gap + max_map_value_w,
@@ -254,8 +261,8 @@ function StatsWidget:init()
         local label_slot_w = math.max(1, math.min(max_label_w,
             column_w - label_gap - column_value_w))
         local column_header_face = MahjongUI.fitTextFace(
-            header_text, "tfont", header_face.size or Screen:scaleBySize(18),
-            Screen:scaleBySize(9), column_w, Screen:scaleBySize(28))
+            header_text, "tfont", header_size,
+            9, column_w, Screen:scaleBySize(28))
         local header = TextWidget:new{
             text = header_text,
             padding = 0,
@@ -276,8 +283,8 @@ function StatsWidget:init()
         for _, r in ipairs(row_specs) do
             vchildren[#vchildren + 1] = VerticalSpan:new{ width = Screen:scaleBySize(14) }
             local row_value_face = MahjongUI.fitTextFace(
-                source_vs[r.key], "cfont", value_face.size or Screen:scaleBySize(18),
-                Screen:scaleBySize(8), column_value_w, Screen:scaleBySize(24))
+                source_vs[r.key], "cfont", value_size,
+                8, column_value_w, Screen:scaleBySize(24))
             local value_widget = TextWidget:new{
                 text = source_vs[r.key],
                 padding = 0,
@@ -318,7 +325,7 @@ function StatsWidget:init()
     local reset_btn = ButtonWidget:new{
         text = t("settings.reset"),
         text_font_face = "cfont",
-        text_font_size = math.max(8, math.min(20, math.floor(reset_h * 0.6))),
+        text_font_size = math.max(8, MahjongUI.scaledToRaw(math.floor(reset_h * 0.6))),
         text_font_bold = true,
         width = reset_w,
         height = reset_h,
@@ -347,8 +354,8 @@ function StatsWidget:init()
         math.floor(self.full_height * 0.08)))
     local title_max_w = math.max(1, panel_content_w - close_size - gap)
     local title_face = MahjongUI.fitTextFace(
-        t("toolbar.stats"), "tfont", Screen:scaleBySize(compact and 16 or 20),
-        Screen:scaleBySize(10), title_max_w, close_size)
+        t("toolbar.stats"), "tfont", compact and 16 or 20,
+        10, title_max_w, close_size)
     local title_widget = TextWidget:new{
         text = t("toolbar.stats"), padding = 0, face = title_face,
         max_width = title_max_w, truncate_with_ellipsis = true,
@@ -378,12 +385,10 @@ function StatsWidget:init()
     -- widget stays transparent, so the board shows through around the card.
     local top_pad = math.max(Screen:scaleBySize(6), math.min(
         Screen:scaleBySize(18), math.floor(self.full_height * 0.025)))
-    -- The two columns ALWAYS render side by side: a vertical stacked layout
-    -- (Global above <layout>) made the card a very tall panel that overflowed
-    -- the screen. The columns share the same width, so a side-by-side row is
-    -- no taller than the settings dialog's rows and fits any canvas whose
-    -- width holds two columns (the responsive gap/padding clamps below keep
-    -- the columns from crowding on narrow screens).
+    -- The two columns render side by side whenever the panel can hold both.
+    -- A vertical stack (Global above <layout>) made the card very tall and
+    -- overflowed short canvases, so `stacked_columns` is only taken when two
+    -- columns genuinely cannot fit the runtime width.
     local columns_layout
     if show_map then
         if stacked_columns then
@@ -459,10 +464,21 @@ function StatsWidget:onShow()
 end
 
 -- Closes the card (close X or a tap outside the panel), notifying the owner so
--- it can resume the timer loop that openStats paused.
-function StatsWidget:closeDialog()
+-- it can resume the timer loop that openStats paused. `notifyClose` is guarded
+-- because UIManager:close() also dispatches CloseWidget (-> onCloseWidget).
+function StatsWidget:notifyClose()
+    if self._closed_hook then return end
+    self._closed_hook = true
     if self.onClose then self.onClose() end
+end
+
+function StatsWidget:closeDialog()
+    self:notifyClose()
     UIManager:close(self, "ui", self._panel_geom)
+end
+
+function StatsWidget:onCloseWidget()
+    self:notifyClose()
 end
 
 -- A tap outside the floating panel dismisses the dialog. `ges` is the second
