@@ -240,8 +240,15 @@ tests/run.sh
 
 This runs Lua syntax checks, `luacheck`, pure-module self-tests, and the feature-driven headless
 test suites. The same command runs in CI on every push and pull request
-(`.github/workflows/tests.yml`), and the release workflow runs it before publishing. Icon assets
-are generated rather than hand-edited:
+(`.github/workflows/tests.yml`), and the release workflow runs it before publishing.
+
+Releases and store listings are documented in
+[`development/DISTRIBUTION.md`](development/DISTRIBUTION.md). Every push to `main` starts the
+release workflow; the latest queued run normally cuts the next minor release. Store discovery
+uses the repository topics, while `_meta.version` is compared with the release tag for update
+checks.
+
+Icon assets are generated rather than hand-edited:
 
 ```bash
 python3 tools/gen_icons.py

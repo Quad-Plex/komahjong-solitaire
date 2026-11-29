@@ -467,7 +467,9 @@ the code.
 
 ```
 mahjong.koplugin/            # the deliverable
-├── _meta.lua                # plugin metadata (name/fullname/description)
+├── _meta.lua                # plugin metadata (name/fullname/description/version)
+├── README.md                # plugin-level user README (shipped in the release zip)
+├── LICENSE                  # GPL-3.0 text shipped inside the plugin
 ├── main.lua                 # lifecycle facade: plugin class, menu/dispatcher, widget/layout
 │                            #   construction, settings/stats, persistence, dialogs, and
 │                            #   public compatibility methods delegated to controllers (US-53)
@@ -509,6 +511,8 @@ mahjong.koplugin/            # the deliverable
 tests/                       # official feature-driven suite (manifest.lua + support + suites)
 tools/                       # gen_icons.py, check_icons.py, preview.py (icon QA, not in suite)
 install_plugin.sh            # rsync to the Kindle over SSH, USB fallback (auto-detects the drive)
+LICENSE                      # GPL-3.0 text for GitHub license detection
+development/DISTRIBUTION.md  # stores, release/versioning, contrib submodule procedures
 example_app/casualkochess.koplugin/   # the chess/checkers reference plugin
 ```
 
@@ -950,6 +954,37 @@ script:
 After install, fully restart KOReader (plugins load at startup), then open over
 **Tools → Mahjong Solitaire**. Add `--unmount` to release the drive afterwards
 (`sudo umount /mnt/kindle` if a manual mount lingers).
+
+## Distribution and store metadata (v1.35+)
+
+The plugin is distributed through topic-discovered community stores. It is also being listed in
+the official `koreader/contrib` collection and two curated awesome lists; the initial PRs are
+tracked in [`development/DISTRIBUTION.md`](development/DISTRIBUTION.md). Full maintainer
+procedures live there; the load-bearing rules are:
+
+- **`_meta.lua` must carry `version = "X.Y"`.** AppStore and Storefront compare the installed
+  version with the release tag. The release workflow stamps it into the package and commits the
+  bump only when it differs; do not set it higher than the next computed release. Two-part
+  `major.minor` only.
+- **Topics:** `koreader-plugin` is required by AppStore/Storefront/KoStore/Plugin Manager.
+  `koplugin` puts the repo on the `topic:koplugin` page; the official guide's general
+  `q=koplugin` search is capped at 1,000 results and is not a guaranteed path.
+  `koreader-plugins` is also set.
+- **Release asset:** `mahjong.koplugin-vX.Y.zip` with `mahjong.koplugin/` at the root and
+  `mahjong.koplugin/LICENSE` inside. Every push to `main` starts `.github/workflows/release.yml`;
+  the latest queued run normally runs the suite, verifies `main` still points at the tested
+  commit, stamps `_meta.version`, packages/checks the zip, and creates the release. Do not create
+  tags or zips by hand.
+- **Contrib:** `koreader/contrib` pins a submodule at `mahjong.koplugin` to the long-lived
+  `koreader-contrib` branch. That branch is a `git subtree split --prefix=mahjong.koplugin`
+  mirror (plugin at branch root) rebuilt from the release tag; do not create a second repository
+  for it, which would duplicate the plugin in the topic-based stores. Rebuild the branch, then
+  bump the contrib submodule after a release; commands are in the distribution doc.
+- **Storefront** also has a generated catalog snapshot that can lag the live topic search. If a
+  new release is missing there, refresh the store before changing repository metadata.
+
+Do not regress the license layout: root `LICENSE` is for GitHub detection, while the copy inside
+`mahjong.koplugin/` is what the release zip and contrib checkout actually ship.
 
 ## Reference
 
