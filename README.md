@@ -15,7 +15,7 @@ A native Mahjong Solitaire (Shanghai) plugin for KOReader, optimized for e-ink d
 - **3D Board:** Renders the 144-tile stack as an outward-bevel 3D structure
   with portrait tiles and per-layer up-left offsets; bevels step cleanly onto
   the tiles beneath.
- - **E-ink Optimized:** High-contrast tile symbols and crisp bevels designed for grayscale screens. Faces and bevel segments render independently, so tile clears refresh only the changed face/bevel ink within the board canvas; terminal dialogs wait for the final tile repaint to settle so they cannot leave stale board pixels behind.
+- **E-ink Optimized:** High-contrast tile symbols and crisp bevels designed for grayscale screens. Faces and bevel segments render independently, so tile clears refresh only the changed face/bevel ink within the board canvas; terminal dialogs wait for the final tile repaint to settle so they cannot leave stale board pixels behind.
 - **Adaptive Sizing:** Automatically fits the board to your device's screen resolution.
 - **Core Gameplay:** Tap matching free tiles to remove them. Flowers match any flower, and seasons match any season.
 - **Scoring:** 10 points per pair, +50 chain bonus for consecutive same-group matches, and escalating fast-clear combos (+10, then +15, then +20 within 5 seconds); hint and shuffle cost score penalties.
@@ -35,6 +35,13 @@ A native Mahjong Solitaire (Shanghai) plugin for KOReader, optimized for e-ink d
 
 ## Installation
 
+### Install from a store (recommended)
+
+The community stores discover Mahjong Solitaire through GitHub's `koreader-plugin`
+topic. Open **Tools -> App Store** or **Tools -> Storefront** in KOReader, search for
+"Mahjong", install, and restart KOReader. If a store has an older cache, refresh it
+before searching.
+
 ### Install a release
 
 1. Download the latest `mahjong.koplugin-vX.Y.zip` from the project's
@@ -48,6 +55,14 @@ A native Mahjong Solitaire (Shanghai) plugin for KOReader, optimized for e-ink d
 
 Copy the complete `mahjong.koplugin` directory into your KOReader `plugins/` folder on your
 device, then fully restart KOReader.
+
+## Compatibility
+
+- Designed with jailbroken Kindles, including the Kindle Touch, in mind; the board and
+  dialogs also adapt to larger KOReader screens.
+- Runs on KOReader-supported e-ink devices using only KOReader's Lua UI APIs. No
+  device-specific binaries, shell commands, or network services are required.
+- The headless regression suite covers phone, Kindle, PW12, and short-landscape canvas sizes.
 
 ## Rules
 
@@ -80,4 +95,4 @@ KOReader. Missing keys fall back to English, but contributions should include th
 
 ## License
 
-GNU GPLv3 (or later).
+GNU GPLv3 (or later). See [LICENSE](LICENSE).
